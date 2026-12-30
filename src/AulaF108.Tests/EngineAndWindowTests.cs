@@ -25,8 +25,16 @@ public class EngineAndWindowTests
     sealed class FakeKeyboard(bool fail = false) : IKeyboard
     {
         public readonly TaskCompletionSource<byte[]> First = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly System.Collections.Concurrent.ConcurrentQueue<byte[]> Sent = [];
         public bool Disposed;
-        public void Send(byte[] packet) { if (fail) throw new IOException("拔線"); First.TrySetResult(packet); }
+        public void Send(byte[] packet) { if (fail) throw new IOException("拔線"); Sent.Enqueue(packet); First.TrySetResult(packet); }
+        public void Dispose() => Disposed = true;
+    }
+
+    sealed class FakeWatch : IDisposable
+    {
+        public Action<KeySpot>? Press;
+        public bool Disposed;
         public void Dispose() => Disposed = true;
     }
 
@@ -80,6 +88,9 @@ public class EngineAndWindowTests
         await new OnboardService(() => board, new FakeVendor(), lightBackup, 0)
             .ApplyAsync(s => s.Assign(pause, OnboardMacro.From(SampleMacros().Load()[0]), 1));
         using var gate = new SemaphoreSlim(0);
+        var presses = new PressLog();
+        var (light, lightVendor, watch) = (new FakeKeyboard(), new FakeVendor(), new FakeWatch());
+        var player = new BurstPlayer(new LightEngine(() => light, lightVendor, presses), presses, press => watch = new FakeWatch { Press = press });
         var thread = new Thread(() =>
         {
             try
@@ -90,7 +101,7 @@ public class EngineAndWindowTests
 #pragma warning restore WPF0001
                 app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/AulaF108.App;component/Ui/Theme.xaml") });
                 var store = new ProfileStore(Path.Combine(Path.GetTempPath(), "aula-none-" + Guid.NewGuid()));
-                var window = new MainWindow(store, SampleMacros(),
+                var window = new MainWindow(player, store, SampleMacros(),
                     new OnboardService(() => { var visit = Interlocked.Increment(ref reads); gate.Wait(TimeSpan.FromSeconds(10)); return visit == 1 ? throw new IOException("測試") : board; }, new FakeVendor(), Path.GetTempPath(), 0), new LightMemory(() => lights, vendor, lightBackup, new ProfileStore(Path.Combine(lightBackup, "state")), 0));
                 SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
                 var apply = (Button)window.FindName("ApplyButton");
@@ -120,6 +131,34 @@ public class EngineAndWindowTests
                     PumpUntil(() => apply.IsEnabled);
                     Assert.Equal(("套用", "已套用", id), (apply.Content, badge.Content, (int)lights.Config[0x0A]));
                 }
+                // 一觸即發：由程式播放，不寫入鍵盤；停止後不再偵測按鍵
+                var config = lights.Config.ToArray();
+                ((ComboBox)window.FindName("EffectBox")).SelectedIndex = 4;
+                Assert.False(((Slider)window.FindName("SpeedSlider")).IsEnabled);
+                Assert.Null(watch.Press); // 套用前不偵測按鍵
+                apply.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                PumpUntil(() => apply.IsEnabled);
+                Assert.Equal(("套用", "播放中"), (apply.Content, badge.Content)); // 按鈕固定為「套用」
+                watch.Press!(KeyLayout.Keys.Single(k => k.Label == "G"));
+                PumpUntil(() => light.Sent.Any(p => p[8 + 33 * 3 + 2] == 0xFF)); // G 的燈號 33，藍色
+
+                // 播放中改選顏色立即生效；儲存後再載入仍是同一個顏色，也不影響按鍵塗的顏色
+                var hex = (TextBox)window.FindName("HexBox");
+                var profile = (ComboBox)window.FindName("ProfileBox");
+                void Click(string content) => Descendants(((FrameworkElement)profile.Parent)).OfType<Button>().Single(b => (string)b.Content == content)
+                    .RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                hex.Text = "#00FF00";
+                Assert.Equal("播放中", badge.Content);
+                watch.Press!(KeyLayout.Keys.Single(k => k.Label == "G"));
+                PumpUntil(() => light.Sent.Any(p => p[8 + 33 * 3 + 1] == 0xFF && p[8 + 33 * 3 + 2] == 0));
+                profile.Text = "綠";
+                Click("儲存");
+                hex.Text = "#FF0000";
+                profile.Text = "綠";
+                Click("載入");
+                Assert.Equal("#00FF00", hex.Text);
+                Assert.Equal((new Rgb(0, 255, 0), new Rgb(0, 0x66, 0xFF)), (store.Load("綠").BurstColor, store.Load("綠").ColorOf(KeyLayout.Keys[0])));
+                Assert.Equal(config, lights.Config);
                 var root = (FrameworkElement)window.Content;
                 window.Content = null;
                 System.Windows.Documents.TextElement.SetFontFamily(root, window.FontFamily);
@@ -157,6 +196,14 @@ public class EngineAndWindowTests
                     tabs.SelectedIndex = 1;
                     Assert.False(panel.Busy);
                 }
+                // 讀寫鍵盤巨集時自動暫停，成功或失敗都會恢復播放
+                Assert.Equal((2, "播放中", "套用"), (lightVendor.Resumed, badge.Content, apply.Content));
+                Assert.Equal(3, lightVendor.Paused);
+                // 套用其他燈效就結束播放並停止偵測按鍵
+                ((ComboBox)window.FindName("EffectBox")).SelectedIndex = 0;
+                apply.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                PumpUntil(() => apply.IsEnabled);
+                Assert.Equal(("套用", "已套用", true, 3), (apply.Content, badge.Content, watch.Disposed, lightVendor.Resumed));
                 ((MacroPanel)window.FindName("MacroTab")).Shutdown();
             }
             catch (Exception ex) { error = ex; }
@@ -165,7 +212,7 @@ public class EngineAndWindowTests
         thread.Start();
         thread.Join();
         Assert.Null(error);
-        Assert.Equal((6, 6), (vendor.Paused, vendor.Resumed)); // 套用五次、載入一次
+        Assert.Equal((7, 7), (vendor.Paused, vendor.Resumed)); // 套用六次、載入一次
     }
 
     static void CheckKeyMap(OnboardPanel panel, bool assigned)

@@ -8,7 +8,7 @@ namespace AulaF108.Core;
 /// <summary>每個設定檔存成一個 JSON 檔。</summary>
 public sealed class ProfileStore(string folder)
 {
-    sealed record Dto(Effect Effect, double Brightness, double Speed, Dictionary<int, string> Colors);
+    sealed record Dto(Effect Effect, double Brightness, double Speed, Dictionary<int, string> Colors, string? BurstColor = null);
 
     static readonly JsonSerializerOptions Options = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
 
@@ -20,7 +20,7 @@ public sealed class ProfileStore(string folder)
         var path = PathOf(name);
         Directory.CreateDirectory(folder);
         var dto = new Dto(lighting.Effect, lighting.Brightness, lighting.Speed,
-            lighting.Colors.ToDictionary(c => c.Key, c => c.Value.ToHex()));
+            lighting.Colors.ToDictionary(c => c.Key, c => c.Value.ToHex()), lighting.BurstColor.ToHex());
         var temp = path + ".tmp";
         File.WriteAllText(temp, JsonSerializer.Serialize(dto, Options));
         File.Move(temp, path, overwrite: true);
@@ -36,7 +36,12 @@ public sealed class ProfileStore(string folder)
         var ids = KeyLayout.Keys.Select(k => k.Id).ToHashSet();
         var colors = dto.Colors.Where(c => ids.Contains(c.Key)).ToImmutableDictionary(c => c.Key, c =>
             Rgb.TryParse(c.Value, out var rgb) ? rgb : throw new InvalidDataException($"設定檔「{name}」有無效的顏色"));
-        return new Lighting(dto.Effect, Math.Clamp(dto.Brightness, 0, 1), Math.Clamp(dto.Speed, 0, 1), colors);
+        return new Lighting(dto.Effect, Math.Clamp(dto.Brightness, 0, 1), Math.Clamp(dto.Speed, 0, 1), colors)
+        {
+            // 舊的設定檔沒有這個欄位，使用預設值
+            BurstColor = dto.BurstColor is null ? Lighting.Default.BurstColor
+                : Rgb.TryParse(dto.BurstColor, out var burst) ? burst : throw new InvalidDataException($"設定檔「{name}」有無效的顏色"),
+        };
     }
 
     string PathOf(string name)

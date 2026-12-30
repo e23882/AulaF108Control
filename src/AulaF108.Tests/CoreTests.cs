@@ -113,12 +113,15 @@ public class CoreTests
         try
         {
             var store = new ProfileStore(dir);
-            var saved = (Lighting.Default with { Effect = Effect.Breathing, Speed = 0.3 }).Paint([Key(0)], new Rgb(1, 2, 3));
+            var saved = (Lighting.Default with { Effect = Effect.Breathing, Speed = 0.3, BurstColor = new(4, 5, 6) }).Paint([Key(0)], new Rgb(1, 2, 3));
             store.Save("工作", saved);
             Assert.Equal(["工作"], store.Names());
             var loaded = store.Load("工作");
             Assert.Equal(Effect.Breathing, loaded.Effect);
-            Assert.Equal(0.3, loaded.Speed);
+            Assert.Equal((0.3, new Rgb(4, 5, 6)), (loaded.Speed, loaded.BurstColor));
+            File.WriteAllText(Path.Combine(dir, "舊.json"), """{"Effect":"Static","Brightness":1,"Speed":1,"Colors":{}}""");
+            Assert.Equal(new Rgb(255, 255, 255), store.Load("舊").BurstColor);
+            File.Delete(Path.Combine(dir, "舊.json"));
             Assert.Equal(saved.Colors.ToList(), loaded.Colors.ToList());
             Assert.Throws<ArgumentException>(() => store.Save("../x", saved));
             Assert.Throws<ArgumentException>(() => store.Save(" ", saved));

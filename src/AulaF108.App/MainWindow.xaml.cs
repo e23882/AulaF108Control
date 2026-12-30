@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Automation;
@@ -8,6 +7,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using AulaF108.Core;
+using AulaF108.Hardware;
 using AulaF108.Macros;
 using AulaF108.Onboard;
 using AulaF108.Ui;
@@ -21,22 +21,24 @@ public partial class MainWindow : Window
     static readonly string[] Palette = ["#FF0000", "#FF7A00", "#FFD500", "#00FF00", "#00FFD5", "#0066FF", "#8000FF", "#FF00A8", "#FFFFFF", "#000000"];
     static readonly Brush InvalidText = ToBrush(new Rgb(0xFF, 0x8A, 0x8A));
     static readonly (LightEffect Effect, string Name)[] Effects =
-        [(LightEffect.Static, "固定顏色"), (LightEffect.Breathing, "呼吸"), (LightEffect.RainbowWave, "彩虹波浪"), (LightEffect.ColorCycle, "整體變色")];
+        [(LightEffect.Static, "固定顏色"), (LightEffect.Breathing, "呼吸"), (LightEffect.RainbowWave, "彩虹波浪"), (LightEffect.ColorCycle, "整體變色"), (LightEffect.Burst, "一觸即發")];
 
+    static readonly TimeSpan PreviewInterval = TimeSpan.FromMilliseconds(66), BurstPreviewInterval = TimeSpan.FromMilliseconds(16);
     const string NotApplied = "有變更尚未套用，鍵盤維持上次儲存的燈光。";
+    readonly BurstPlayer player;
     readonly ProfileStore profiles;
     readonly LightMemory lightMemory;
     readonly IReadOnlyDictionary<KeySpot, Border> caps;
-    readonly DispatcherTimer preview = new() { Interval = TimeSpan.FromMilliseconds(66) };
-    readonly Stopwatch clock = Stopwatch.StartNew();
+    readonly DispatcherTimer preview = new() { Interval = PreviewInterval };
     Lighting lighting = Lighting.Default.Paint(KeyLayout.Keys, new Rgb(0, 0x66, 0xFF));
     Rgb brush = new(255, 0, 0);
-    bool loading, saving, applied;
+    bool loading, saving, applied, resumeLights;
 
-    public MainWindow(ProfileStore profiles, MacroStore macros, OnboardService onboard, LightMemory lightMemory)
+    public MainWindow(BurstPlayer player, ProfileStore profiles, MacroStore macros, OnboardService onboard, LightMemory lightMemory)
     {
         loading = true;
         InitializeComponent();
+        this.player = player;
         this.profiles = profiles;
         this.lightMemory = lightMemory;
         caps = KeyBoardView.Build(Board);
@@ -48,8 +50,9 @@ public partial class MainWindow : Window
         RefreshProfiles();
         Apply(lighting);
         MacroTab.Initialize(macros);
-        OnboardTab.Initialize(onboard, macros, () => saving);
+        OnboardTab.Initialize(onboard, macros, () => saving, PauseLightsAsync, ResumeLightsAsync);
         Deactivated += (_, _) => MacroTab.WindowDeactivated();
+        player.Failed += ex => Dispatcher.BeginInvoke(() => HandleFailure(ex));
         preview.Tick += (_, _) => RenderKeys();
         preview.Start();
         Loaded += async (_, _) => await LoadFromKeyboardAsync();
@@ -77,13 +80,25 @@ public partial class MainWindow : Window
         }
     }
 
-    void Paint(KeySpot key) => Change(lighting.Paint([key], brush));
+    void Paint(KeySpot key)
+    {
+        if (lighting.Effect == LightEffect.Burst) player.Log.Add(key); // 只預覽發光，不改按鍵塗的顏色
+        else Change(lighting.Paint([key], brush));
+    }
 
     void Change(Lighting next)
     {
         lighting = next;
-        if (applied) Status.Text = NotApplied;
-        applied = false;
+        var live = Streaming; // 播放中的顏色與亮度立即生效
+        if (applied && !live) Status.Text = NotApplied;
+        applied = live;
+        if (live) player.Update(next);
+        var burst = next.Effect == LightEffect.Burst;
+        preview.Interval = burst ? BurstPreviewInterval : PreviewInterval;
+        SpeedSlider.IsEnabled = !burst; // 時間固定，沒有速度可調
+        SpeedLabel.Opacity = burst ? 0.4 : 1;
+        FillButton.IsEnabled = !burst;
+        ColorHint.Text = burst ? "選擇的顏色就是發光的顏色。點按鍵可預覽。" : "點按鍵上色，按住可連續塗。選黑色可關燈。";
         ShowState();
         RenderKeys();
     }
@@ -94,16 +109,18 @@ public partial class MainWindow : Window
         EffectBox.SelectedIndex = Array.FindIndex(Effects, e => e.Effect == next.Effect);
         BrightnessSlider.Value = next.Brightness;
         SpeedSlider.Value = next.Speed;
+        if (next.Effect == LightEffect.Burst) HexBox.Text = next.BurstColor.ToHex();
         loading = false;
         Change(next);
     }
 
     void RenderKeys()
     {
-        var seconds = clock.Elapsed.TotalSeconds;
+        var (now, presses) = (player.Log.NowMs, player.Log.Recent);
         foreach (var (key, cap) in caps)
         {
-            var c = lighting.ColorAt(key, seconds);
+            var c = lighting.ColorAt(key, now / 1000, presses);
+            if (cap.Background is SolidColorBrush shown && shown.Color == Color.FromRgb(c.R, c.G, c.B)) continue; // 沒變就不重畫
             cap.Background = ToBrush(c);
             ((TextBlock)cap.Child).Foreground = 0.299 * c.R + 0.587 * c.G + 0.114 * c.B > 140 ? Brushes.Black : Brushes.White;
         }
@@ -126,6 +143,7 @@ public partial class MainWindow : Window
         if (!ok) return;
         brush = color;
         ShowColor();
+        if (!loading && lighting.Effect == LightEffect.Burst) Change(lighting with { BurstColor = color });
     }
 
     void Fill_Click(object sender, RoutedEventArgs e) => Change(lighting.Paint(KeyLayout.Keys, brush));
@@ -135,7 +153,12 @@ public partial class MainWindow : Window
     void ReadSettings()
     {
         if (loading) return;
-        Change(lighting with { Effect = Effects[EffectBox.SelectedIndex].Effect, Brightness = BrightnessSlider.Value, Speed = SpeedSlider.Value });
+        var effect = Effects[EffectBox.SelectedIndex].Effect;
+        Change(lighting with
+        {
+            Effect = effect, Brightness = BrightnessSlider.Value, Speed = SpeedSlider.Value,
+            BurstColor = effect == LightEffect.Burst ? brush : lighting.BurstColor, // 畫面上選的顏色就是發光的顏色
+        });
     }
 
     async void Tabs_Changed(object sender, SelectionChangedEventArgs e)
@@ -177,21 +200,59 @@ public partial class MainWindow : Window
     void PickMainColor(Lighting stored) =>
         HexBox.Text = KeyLayout.Keys.GroupBy(stored.ColorOf).MaxBy(g => g.Count())!.Key.ToHex();
 
+    /// <summary>「一觸即發」要即時回應按鍵，鍵盤內建燈效做不到，所以由本程式播放，不寫入鍵盤。</summary>
+    bool Streaming => player.Playing && lighting.Effect == LightEffect.Burst;
+
     async void Apply_Click(object sender, RoutedEventArgs e)
     {
         if (OnboardTab.Busy) { Status.Text = "正在讀寫鍵盤巨集，請稍後再試。"; return; }
         var wanted = lighting;
         ApplyButton.IsEnabled = false;
         saving = true;
-        Status.Text = "正在備份並寫入鍵盤，請勿拔除…";
         try
         {
+            if (player.Playing) await player.StopAsync();
+            if (wanted.Effect == LightEffect.Burst)
+            {
+                Status.Text = "正在連接鍵盤…";
+                await player.StartAsync(wanted);
+                applied = Streaming;
+                if (applied) player.Update(lighting); // 連接期間可能又改了顏色
+                Status.Text = applied ? "播放中，按鍵盤上的鍵就會發光。由本程式播放；套用其他燈效或關閉程式就會結束。" : NotApplied;
+                return;
+            }
+            Status.Text = "正在備份並寫入鍵盤，請勿拔除…";
             await lightMemory.SaveAsync(wanted);
             applied = lighting == wanted;
             Status.Text = applied ? SavedMessage(wanted.Effect) : NotApplied;
         }
         catch (Exception ex) { applied = false; Status.Text = "套用失敗：" + ex.Message; }
         finally { saving = false; ApplyButton.IsEnabled = true; ShowState(); }
+    }
+
+    // 播放中的傳送會打亂鍵盤巨集的讀寫，所以讀寫前暫停，完成後自動恢復
+    async Task PauseLightsAsync()
+    {
+        if (!player.Playing) return;
+        resumeLights = true;
+        await player.StopAsync();
+    }
+
+    async Task ResumeLightsAsync()
+    {
+        if (!resumeLights) return;
+        resumeLights = false;
+        if (lighting.Effect != LightEffect.Burst) { applied = false; ShowState(); return; } // 暫停期間改選了其他燈效
+        try { await player.StartAsync(lighting); applied = Streaming; ShowState(); }
+        catch (Exception ex) { HandleFailure(ex); }
+    }
+
+    async void HandleFailure(Exception ex)
+    {
+        applied = false;
+        try { await player.StopAsync(); Status.Text = "燈光中斷：" + ex.Message; }
+        catch (Exception stop) { Status.Text = $"燈光中斷：{ex.Message}　原廠程式無法恢復：{stop.Message}"; }
+        ShowState();
     }
 
     // 內建燈效由鍵盤自己執行，細節會和畫面預覽略有不同
@@ -204,8 +265,8 @@ public partial class MainWindow : Window
 
     void ShowState()
     {
-        StateBadge.Content = applied ? "已套用" : "未套用";
-        StateBadge.Tag = applied ? "Active" : null;
+        StateBadge.Content = player.Playing ? "播放中" : applied ? "已套用" : "未套用";
+        StateBadge.Tag = applied || player.Playing ? "Active" : null;
     }
 
     void RefreshProfiles() => ProfileBox.ItemsSource = profiles.Names();
@@ -258,5 +319,7 @@ public partial class MainWindow : Window
         if (!MacroTab.ConfirmDiscard()) { e.Cancel = true; return; }
         MacroTab.Shutdown();
         preview.Stop();
+        try { player.StopAsync().GetAwaiter().GetResult(); } // 播放引擎不會回到 UI 執行緒，等待不會卡死
+        catch (Exception ex) when (ex is IOException or Win32Exception) { MessageBox.Show(this, "原廠程式無法自動恢復：" + ex.Message, Title); }
     }
 }

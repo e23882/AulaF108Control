@@ -1,13 +1,14 @@
-using System.Diagnostics;
+using System.Runtime.InteropServices;
 using AulaF108.Core;
 
 namespace AulaF108.Hardware;
 
 /// <summary>在背景持續傳送燈光；鍵盤一段時間沒收到資料就會恢復內建燈效。</summary>
-public sealed class LightEngine(Func<IKeyboard> open, IVendorDriver vendor)
+public sealed class LightEngine(Func<IKeyboard> open, IVendorDriver vendor, PressLog? presses = null)
 {
     static readonly TimeSpan AnimatedInterval = TimeSpan.FromMilliseconds(66);
     static readonly TimeSpan StaticInterval = TimeSpan.FromMilliseconds(250);
+    readonly PressLog log = presses ?? new();
     readonly SemaphoreSlim gate = new(1, 1);
     volatile Lighting current = Lighting.Default;
     CancellationTokenSource? cancel;
@@ -31,7 +32,7 @@ public sealed class LightEngine(Func<IKeyboard> open, IVendorDriver vendor)
                 var keyboard = await Task.Run(open).ConfigureAwait(false);
                 cancel = new CancellationTokenSource();
                 var token = cancel.Token;
-                loop = Task.Run(() => RunAsync(keyboard, token));
+                loop = Task.Factory.StartNew(() => Run(keyboard, token), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             }
             catch { ResumeVendor(); throw; }
         }
@@ -60,21 +61,32 @@ public sealed class LightEngine(Func<IKeyboard> open, IVendorDriver vendor)
         vendor.Resume();
     }
 
-    async Task RunAsync(IKeyboard keyboard, CancellationToken token)
+    void Run(IKeyboard keyboard, CancellationToken token)
     {
-        var clock = Stopwatch.StartNew();
+        TimeBeginPeriod(1); // 預設計時精度約 15 毫秒，不足以表現 10 毫秒的延遲
         try
         {
             using (keyboard)
                 while (!token.IsCancellationRequested)
                 {
-                    var lighting = current;
-                    var seconds = clock.Elapsed.TotalSeconds;
-                    keyboard.Send(Protocol.Frame(key => lighting.ColorAt(key, seconds)));
-                    await Task.Delay(lighting.Effect == Effect.Static ? StaticInterval : AnimatedInterval, token).ConfigureAwait(false);
+                    var (lighting, presses, now) = (current, log.Recent, log.NowMs);
+                    keyboard.Send(Protocol.Frame(key => lighting.ColorAt(key, now / 1000, presses)));
+                    WaitHandle.WaitAny([token.WaitHandle, log.Pressed], WaitTime(lighting, presses));
                 }
         }
-        catch (OperationCanceledException) { }
         catch (Exception ex) { Failed?.Invoke(ex); }
+        finally { TimeEndPeriod(1); }
     }
+
+    // 一觸即發只在畫面改變的時間點傳送，其他時候維持最低頻率
+    TimeSpan WaitTime(Lighting lighting, IEnumerable<KeyPress> presses) => lighting.Effect switch
+    {
+        Effect.Static => StaticInterval,
+        Effect.Burst when Burst.NextChangeMs(log.NowMs, presses) is { } next => TimeSpan.FromMilliseconds(Math.Clamp(Math.Ceiling(next), 1, StaticInterval.TotalMilliseconds)),
+        Effect.Burst => StaticInterval,
+        _ => AnimatedInterval,
+    };
+
+    [DllImport("winmm.dll", EntryPoint = "timeBeginPeriod")] static extern uint TimeBeginPeriod(uint ms);
+    [DllImport("winmm.dll", EntryPoint = "timeEndPeriod")] static extern uint TimeEndPeriod(uint ms);
 }

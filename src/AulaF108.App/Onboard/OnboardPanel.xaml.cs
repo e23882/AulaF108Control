@@ -18,6 +18,7 @@ public partial class OnboardPanel : UserControl
     OnboardService? service;
     MacroStore? store;
     Func<bool> lightsRunning = () => false;
+    Func<Task> pauseLights = () => Task.CompletedTask, resumeLights = () => Task.CompletedTask;
     OnboardState? state;
 
     public bool Busy { get; private set; }
@@ -30,9 +31,9 @@ public partial class OnboardPanel : UserControl
         TargetKeyBox.SelectedItem = MacroKey.All.Single(k => k.Name == "Pause");
     }
 
-    public void Initialize(OnboardService onboard, MacroStore macros, Func<bool> isLightRunning)
+    public void Initialize(OnboardService onboard, MacroStore macros, Func<bool> isLightRunning, Func<Task> pause, Func<Task> resume)
     {
-        (service, store, lightsRunning) = (onboard, macros, isLightRunning);
+        (service, store, lightsRunning, pauseLights, resumeLights) = (onboard, macros, isLightRunning, pause, resume);
         LoadMacros();
     }
 
@@ -73,6 +74,7 @@ public partial class OnboardPanel : UserControl
         Status.Text = working;
         try
         {
+            await pauseLights();
             var next = await work(service);
             Show(next);
             Status.Text = done(next);
@@ -84,7 +86,11 @@ public partial class OnboardPanel : UserControl
             RenderMap();
             Status.Text = "操作失敗：" + ex.Message;
         }
-        finally { SetBusy(false); }
+        finally
+        {
+            await resumeLights(); // 恢復完成前維持忙碌，避免同時操作鍵盤
+            SetBusy(false);
+        }
     }
 
     void SetBusy(bool busy)

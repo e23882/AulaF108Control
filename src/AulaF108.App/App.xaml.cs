@@ -23,7 +23,9 @@ public partial class App : Application
         }
         var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AulaF108Tool");
         var vendor = new VendorDriver();
-        new MainWindow(new ProfileStore(Path.Combine(folder, "profiles")),
+        var presses = new PressLog();
+        var player = new BurstPlayer(new LightEngine(HidKeyboard.Open, vendor, presses), presses, pressed => new KeyWatcher(pressed));
+        new MainWindow(player, new ProfileStore(Path.Combine(folder, "profiles")),
             new MacroStore(Path.Combine(folder, "macros.json")),
             new OnboardService(HidKeyboard.Open, vendor, Path.Combine(folder, "backup")),
             new LightMemory(HidKeyboard.Open, vendor, Path.Combine(folder, "backup-light"), new ProfileStore(Path.Combine(folder, "state")))).Show();

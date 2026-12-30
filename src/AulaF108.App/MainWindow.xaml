@@ -51,8 +51,8 @@
                                Tag="#RRGGBB" AutomationProperties.Name="顏色代碼" TextChanged="Hex_Changed"/>
                     </StackPanel>
                   </Border>
-                  <Button Content="整把鍵盤套用" Style="{StaticResource ChipButton}" Click="Fill_Click"/>
-                  <TextBlock Text="點按鍵上色，按住可連續塗。選黑色可關燈。" Style="{StaticResource Hint}" Margin="6,0,8,8"/>
+                  <Button x:Name="FillButton" Content="整把鍵盤套用" Style="{StaticResource ChipButton}" Click="Fill_Click"/>
+                  <TextBlock x:Name="ColorHint" Text="點按鍵上色，按住可連續塗。選黑色可關燈。" Style="{StaticResource Hint}" Margin="6,0,8,8"/>
                 </WrapPanel>
                 <WrapPanel>
                   <TextBlock Text="燈效" Style="{StaticResource PillLabel}" Margin="4,0,12,8"/>
@@ -61,7 +61,7 @@
                   <TextBlock Text="亮度" Style="{StaticResource PillLabel}" Margin="0,0,8,8"/>
                   <Slider x:Name="BrightnessSlider" Width="100" Maximum="1" VerticalAlignment="Center" Margin="0,0,16,8"
                           AutomationProperties.Name="亮度" ValueChanged="Slider_Changed"/>
-                  <TextBlock Text="速度" Style="{StaticResource PillLabel}" Margin="0,0,8,8"/>
+                  <TextBlock x:Name="SpeedLabel" Text="速度" Style="{StaticResource PillLabel}" Margin="0,0,8,8"/>
                   <Slider x:Name="SpeedSlider" Width="100" Maximum="1" VerticalAlignment="Center" Margin="0,0,16,8"
                           AutomationProperties.Name="速度" ValueChanged="Slider_Changed"/>
                   <TextBlock Text="設定檔" Style="{StaticResource PillLabel}" Margin="0,0,8,8"/>
