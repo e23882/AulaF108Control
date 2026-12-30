@@ -8,6 +8,7 @@ macros.json*
 
 # 建置產物
 /app/
+/app-new/
 bin/
 obj/
 TestResults/
