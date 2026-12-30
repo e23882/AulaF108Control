@@ -55,13 +55,14 @@ public static class Burst
             .Where(t => t > nowMs).Select(t => (double?)(t - nowMs)).Min();
 }
 
-/// <summary>最近的按鍵，供畫面預覽與鍵盤播放共用。只保留還在發光的按鍵（不到一秒），不寫入任何檔案。</summary>
+/// <summary>最近的按鍵與水魚的位置，供畫面預覽與鍵盤播放共用。只保留還在發光的按鍵（不到一秒），不寫入任何檔案。</summary>
 public sealed class PressLog
 {
     readonly Stopwatch clock = Stopwatch.StartNew();
     ImmutableList<KeyPress> recent = [];
 
     public double NowMs => clock.Elapsed.TotalMilliseconds;
+    public FishTank Fish { get; } = new();
     public ImmutableList<KeyPress> Recent => Volatile.Read(ref recent);
     /// <summary>有新按鍵時立刻喚醒播放執行緒。</summary>
     public AutoResetEvent Pressed { get; } = new(false);
@@ -71,6 +72,12 @@ public sealed class PressLog
         var now = NowMs;
         ImmutableInterlocked.Update(ref recent, list => list.RemoveAll(p => now - p.AtMs >= Burst.DurationMs).Add(new KeyPress(key, now)));
         Pressed.Set();
+    }
+
+    /// <summary>「水魚」播放或預覽時按下按鍵；按到魚就立刻喚醒播放執行緒。</summary>
+    public void Touch(KeySpot key)
+    {
+        if (Fish.Startle(key, NowMs)) Pressed.Set();
     }
 
     public void Clear() => Volatile.Write(ref recent, []);

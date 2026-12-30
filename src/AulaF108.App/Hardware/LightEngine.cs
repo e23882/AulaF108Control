@@ -70,7 +70,8 @@ public sealed class LightEngine(Func<IKeyboard> open, IVendorDriver vendor, Pres
                 while (!token.IsCancellationRequested)
                 {
                     var (lighting, presses, now) = (current, log.Recent, log.NowMs);
-                    keyboard.Send(Protocol.Frame(key => lighting.ColorAt(key, now / 1000, presses)));
+                    Fish? fish = lighting.Effect == Effect.Fish ? log.Fish.At(now, lighting.Speed) : null;
+                    keyboard.Send(Protocol.Frame(key => lighting.ColorAt(key, now / 1000, presses, fish)));
                     WaitHandle.WaitAny([token.WaitHandle, log.Pressed], WaitTime(lighting, presses));
                 }
         }
@@ -78,12 +79,13 @@ public sealed class LightEngine(Func<IKeyboard> open, IVendorDriver vendor, Pres
         finally { TimeEndPeriod(1); }
     }
 
-    // 一觸即發只在畫面改變的時間點傳送，其他時候維持最低頻率
+    // 一觸即發只在畫面改變的時間點傳送，其他時候維持最低頻率；水魚的波浪持續流動，魚移動時再提早傳送
     TimeSpan WaitTime(Lighting lighting, IEnumerable<KeyPress> presses) => lighting.Effect switch
     {
         Effect.Static => StaticInterval,
         Effect.Burst when Burst.NextChangeMs(log.NowMs, presses) is { } next => TimeSpan.FromMilliseconds(Math.Clamp(Math.Ceiling(next), 1, StaticInterval.TotalMilliseconds)),
         Effect.Burst => StaticInterval,
+        Effect.Fish => TimeSpan.FromMilliseconds(Math.Clamp(Math.Ceiling(log.Fish.WaitMs(log.NowMs)), 1, AnimatedInterval.TotalMilliseconds)),
         _ => AnimatedInterval,
     };
 

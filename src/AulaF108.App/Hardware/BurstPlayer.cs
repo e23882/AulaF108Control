@@ -2,12 +2,14 @@ using AulaF108.Core;
 
 namespace AulaF108.Hardware;
 
-/// <summary>播放「一觸即發」：只在播放期間偵測按鍵。須在 UI 執行緒使用。</summary>
+/// <summary>播放須由程式即時控制的燈效，只在播放期間偵測按鍵。須在 UI 執行緒使用。</summary>
 public sealed class BurstPlayer(LightEngine engine, PressLog log, Func<Action<KeySpot>, IDisposable> watchKeys)
 {
     IDisposable? watcher;
 
-    public bool Playing => watcher is not null;
+    /// <summary>正在播放的燈效；沒有播放時為 null。</summary>
+    public Effect? PlayingEffect { get; private set; }
+    public bool Playing => PlayingEffect is not null;
     public PressLog Log => log;
 
     /// <summary>播放意外中斷時觸發，來自背景執行緒。</summary>
@@ -21,8 +23,9 @@ public sealed class BurstPlayer(LightEngine engine, PressLog log, Func<Action<Ke
         log.Clear();
         engine.Update(lighting);
         await engine.StartAsync();
-        try { watcher = watchKeys(log.Add); }
+        try { watcher = watchKeys(lighting.Effect == Effect.Fish ? log.Touch : log.Add); }
         catch { await engine.StopAsync(); throw; }
+        PlayingEffect = lighting.Effect;
     }
 
     /// <summary>停止後約一秒，鍵盤會恢復原本儲存的燈光。</summary>
@@ -30,6 +33,7 @@ public sealed class BurstPlayer(LightEngine engine, PressLog log, Func<Action<Ke
     {
         watcher?.Dispose();
         watcher = null;
+        PlayingEffect = null;
         return engine.StopAsync();
     }
 }

@@ -6,7 +6,7 @@ using AulaF108.Core;
 namespace AulaF108.Hardware;
 
 /// <summary>
-/// 得知 AULA F108 哪顆鍵被按下，供「一觸即發」使用。使用 Windows 原始輸入，不是全域鍵盤 hook，不會攔截或延遲按鍵；
+/// 得知 AULA F108 哪顆鍵被按下，供「一觸即發」與「水魚」使用。使用 Windows 原始輸入，不是全域鍵盤 hook，不會攔截或延遲按鍵；
 /// 只看這把鍵盤的實體按鍵，只傳出按鍵位置，不保存內容。須在 UI 執行緒建立與釋放。
 /// </summary>
 public sealed class KeyWatcher : IDisposable
