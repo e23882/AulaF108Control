@@ -1,0 +1,16 @@
+<UserControl x:Class="AulaF108.Settings.SettingsPanel" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Border Style="{StaticResource Card}" Margin="20,0,20,20" Padding="24,20" VerticalAlignment="Top">
+    <StackPanel>
+      <CheckBox x:Name="AutoStartBox" Content="開機自動啟動" Click="AutoStart_Click"/>
+      <TextBlock Style="{StaticResource Hint}" Margin="28,2,0,0" TextWrapping="Wrap"
+                 Text="登入 Windows 後在系統匣執行，不顯示視窗，並自動恢復上次播放的「水魚」或「一觸即發」。"/>
+      <TextBlock Text="關閉視窗時" FontWeight="SemiBold" Margin="0,24,0,6"/>
+      <RadioButton x:Name="CloseToTrayButton" GroupName="Close" Content="縮到系統匣，繼續執行" Click="Close_Click"/>
+      <TextBlock Style="{StaticResource Hint}" Margin="28,2,0,8" Text="「水魚」與「一觸即發」會繼續播放，巨集會停用。要結束程式，請在系統匣圖示上按右鍵。"/>
+      <RadioButton x:Name="CloseToExitButton" GroupName="Close" Content="結束程式" Click="Close_Click"/>
+      <TextBlock Style="{StaticResource Hint}" Margin="28,2,0,0" Text="「水魚」與「一觸即發」會停止，下次開啟程式時自動恢復。"/>
+      <TextBlock x:Name="Status" Margin="0,16,0,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+    </StackPanel>
+  </Border>
+</UserControl>
