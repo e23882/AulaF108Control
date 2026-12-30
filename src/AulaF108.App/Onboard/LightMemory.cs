@@ -12,7 +12,7 @@ public sealed class LightMemory(Func<IConfigTransport> open, IVendorDriver vendo
 {
     public const int ConfigSize = 0x80, ColorSize = Protocol.LedCount * 3;
     const int CustomFlag = BuiltInEffect.CustomFlag, EffectId = BuiltInEffect.EffectId, CustomEffect = 21;
-    const string LastApplied = "last-applied";
+    const string LastApplied = "last-applied", LastLive = "last-live";
 
     public string BackupRoot => backupRoot;
 
@@ -45,9 +45,29 @@ public sealed class LightMemory(Func<IConfigTransport> open, IVendorDriver vendo
         return true;
     });
 
-    Lighting? LoadLast()
+    /// <summary>
+    /// 記住由程式播放的燈效，供下次啟動時恢復；null 表示不再恢復。這類燈效無法存進鍵盤，只存在電腦上。
+    /// 傳回是否成功。
+    /// </summary>
+    public bool RememberLive(Lighting? lighting)
     {
-        try { return history.Load(LastApplied); }
+        try
+        {
+            if (lighting is null) history.Delete(LastLive);
+            else history.Save(LastLive, lighting);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    /// <summary>上次關閉程式前播放的燈效；沒有時為 null。</summary>
+    public Lighting? LoadLive() => Load(LastLive) is { } live && live.Effect.IsLive() ? live : null;
+
+    Lighting? LoadLast() => Load(LastApplied);
+
+    Lighting? Load(string name)
+    {
+        try { return history.Load(name); }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { return null; } // 沒有紀錄時改用鍵盤的顏色
     }
 

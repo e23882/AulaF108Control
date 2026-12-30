@@ -8,6 +8,7 @@ using AulaF108.Core;
 using AulaF108.Hardware;
 using AulaF108.Macros;
 using AulaF108.Onboard;
+using AulaF108.Settings;
 using Xunit;
 
 namespace AulaF108.Tests;
@@ -91,10 +92,16 @@ public class EngineAndWindowTests
         var presses = new PressLog();
         var (light, lightVendor, watch) = (new FakeKeyboard(), new FakeVendor(), new FakeWatch());
         var player = new BurstPlayer(new LightEngine(() => light, lightVendor, presses), presses, press => watch = new FakeWatch { Press = press });
+        using var registry = new TestRegistry();
+        var autoStart = new AutoStart(@"C:\x\a.exe", registry.Root);
+        var settings = new AppSettings(Path.Combine(lightBackup, "settings.json"));
+        var prompts = new List<string>();
+        var accept = true;
         var thread = new Thread(() =>
         {
             try
             {
+                Ui.Prompt.Responder = text => { prompts.Add(text); return accept; }; // 測試不可在桌面跳出視窗
                 // 不可 new App()，會排入真正的啟動流程；改用一般 Application 載入同一份主題
 #pragma warning disable WPF0001
                 var app = new Application { ThemeMode = ThemeMode.Dark };
@@ -102,7 +109,7 @@ public class EngineAndWindowTests
                 app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/AulaF108.App;component/Ui/Theme.xaml") });
                 var store = new ProfileStore(Path.Combine(Path.GetTempPath(), "aula-none-" + Guid.NewGuid()));
                 var window = new MainWindow(player, store, SampleMacros(),
-                    new OnboardService(() => { var visit = Interlocked.Increment(ref reads); gate.Wait(TimeSpan.FromSeconds(10)); return visit == 1 ? throw new IOException("測試") : board; }, new FakeVendor(), Path.GetTempPath(), 0), new LightMemory(() => lights, vendor, lightBackup, new ProfileStore(Path.Combine(lightBackup, "state")), 0));
+                    new OnboardService(() => { var visit = Interlocked.Increment(ref reads); gate.Wait(TimeSpan.FromSeconds(10)); return visit == 1 ? throw new IOException("測試") : board; }, new FakeVendor(), Path.GetTempPath(), 0), new LightMemory(() => lights, vendor, lightBackup, new ProfileStore(Path.Combine(lightBackup, "state")), 0), autoStart, settings);
                 SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
                 var apply = (Button)window.FindName("ApplyButton");
                 var badge = (Label)window.FindName("StateBadge");
@@ -136,6 +143,9 @@ public class EngineAndWindowTests
                 ((ComboBox)window.FindName("EffectBox")).SelectedIndex = 4;
                 Assert.False(((Slider)window.FindName("SpeedSlider")).IsEnabled);
                 Assert.Null(watch.Press); // 套用前不偵測按鍵
+                Assert.Empty(prompts); // 存進鍵盤的燈效不會提示
+                PumpUntil(() => prompts.Count > 0);
+                Assert.StartsWith("一觸即發由本程式即時播放", Assert.Single(prompts));
                 apply.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
                 PumpUntil(() => apply.IsEnabled);
                 Assert.Equal(("套用", "播放中"), (apply.Content, badge.Content)); // 按鈕固定為「套用」
@@ -207,7 +217,109 @@ public class EngineAndWindowTests
                 apply.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
                 PumpUntil(() => apply.IsEnabled);
                 Assert.Equal(("套用", "已套用", true, 3), (apply.Content, badge.Content, watch.Disposed, lightVendor.Resumed));
-                ((MacroPanel)window.FindName("MacroTab")).Shutdown();
+                // 水魚：由程式播放，不寫入鍵盤；按到魚時會逃走
+                config = lights.Config.ToArray();
+                var lastWatch = watch;
+                light.Sent.Clear();
+                ((ComboBox)window.FindName("EffectBox")).SelectedIndex = 5;
+                var burstNotice = Assert.Single(prompts); // 播放中調整、載入設定檔都不會再提示
+                PumpUntil(() => prompts.Count > 1);
+                var fishNotice = prompts[1];
+                Assert.StartsWith("水魚由本程式即時播放", fishNotice);
+                ((Slider)window.FindName("SpeedSlider")).Value = 0.6; // 調整設定不會再提示
+                hex.Text = "#FF0000";
+                Assert.Equal("未套用", badge.Content);
+                Assert.True(((Slider)window.FindName("SpeedSlider")).IsEnabled);
+                apply.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                PumpUntil(() => apply.IsEnabled);
+                Assert.Equal(("套用", "播放中"), (apply.Content, badge.Content));
+                PumpUntil(() => light.Sent.Select(p => Convert.ToHexString([.. Enumerable.Range(0, Protocol.LedCount).Select(led => p[8 + led * 3])])).Distinct().Count() >= 4); // 只看紅色（魚），確認魚有在移動
+                Assert.NotSame(lastWatch, watch);
+                PumpUntil(() =>
+                {
+                    var fish = presses.Fish.At(presses.NowMs, 0.6);
+                    if (KeyLayout.Keys.FirstOrDefault(fish.Covers) is { } key) watch.Press!(key);
+                    return presses.Fish.Fleeing;
+                });
+                Assert.Empty(presses.Recent); // 水魚不記錄按鍵
+                Assert.Equal(config, lights.Config);
+                tabs.SelectedIndex = 0;
+                root.UpdateLayout();
+                Capture(root, "fish.png");
+                // 播放水魚時改選一觸即發，未套用前不算播放中的燈效
+                ((ComboBox)window.FindName("EffectBox")).SelectedIndex = 4;
+                Assert.Equal(Effect.Fish, player.PlayingEffect);
+                Assert.StartsWith("有變更尚未套用", ((TextBlock)window.FindName("Status")).Text);
+                // 重新啟動：自動恢復水魚，不讀取也不寫入鍵盤設定
+                player.StopAsync().GetAwaiter().GetResult();
+                hex.Text = "#0000FF";
+                var restart = window.LoadFromKeyboardAsync();
+                PumpUntil(() => restart.IsCompleted);
+                Assert.Equal((5, "#FF0000", "播放中"), (((ComboBox)window.FindName("EffectBox")).SelectedIndex, hex.Text, badge.Content));
+                Assert.Equal(Effect.Fish, player.PlayingEffect);
+                Assert.Equal(config, lights.Config);
+                // 改套用存進鍵盤的燈效後，重新啟動不再恢復水魚
+                ((ComboBox)window.FindName("EffectBox")).SelectedIndex = 0;
+                apply.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                PumpUntil(() => apply.IsEnabled);
+                restart = window.LoadFromKeyboardAsync();
+                PumpUntil(() => restart.IsCompleted);
+                Assert.Equal((false, 0, "已套用"), (player.Playing, ((ComboBox)window.FindName("EffectBox")).SelectedIndex, badge.Content));
+                // 設定分頁：勾選才寫入開機啟動
+                tabs.SelectedIndex = 3;
+                var box = (CheckBox)((SettingsPanel)window.FindName("SettingsTab")).FindName("AutoStartBox");
+                Assert.False(box.IsChecked);
+                foreach (var enabled in new[] { true, false, true })
+                {
+                    box.IsChecked = enabled; // 模擬點擊：先切換勾選，再觸發 Click
+                    box.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                    Assert.Equal((enabled, enabled), (box.IsChecked, autoStart.IsEnabled));
+                }
+                root.UpdateLayout();
+                Capture(root, "settings.png");
+                CaptureShown(new Ui.Prompt("水魚模式", fishNotice, "知道了", null), "prompt-info.png");
+                CaptureShown(new Ui.Prompt("一觸即發模式", burstNotice, "知道了", null), "prompt-burst.png");
+                CaptureShown(new Ui.Prompt("尚未儲存", "這個巨集有未儲存的變更，要捨棄嗎？", "捨棄變更", "繼續編輯"), "prompt-ask.png");
+                CaptureContent(new Ui.Toast("已縮到系統匣繼續執行，巨集已停用。要結束程式，請在圖示上按右鍵。"), "toast.png");
+                // 關閉視窗只縮到系統匣，水魚繼續播放；結束程式才停止
+                ((ComboBox)window.FindName("EffectBox")).SelectedIndex = 5;
+                apply.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                PumpUntil(() => apply.IsEnabled);
+                var (hidden, closed) = (0, 0);
+                window.HiddenToTray += () => hidden++;
+                window.Closed += (_, _) => closed++;
+                window.Close();
+                Assert.Equal((1, 0, true), (hidden, closed, player.Playing));
+                // 從系統匣啟動：不顯示視窗，直接恢復水魚
+                player.StopAsync().GetAwaiter().GetResult();
+                var tray = window.StartInTrayAsync();
+                PumpUntil(() => tray.IsCompleted);
+                Assert.Equal((true, false, Effect.Fish), (tray.Result, window.IsVisible, player.PlayingEffect));
+                using (new Ui.TrayIcon(() => { }, () => { })) { } // 圖示可以建立與移除
+                // 前面的測試留有未儲存的巨集：選擇繼續編輯就不結束
+                prompts.Clear();
+                accept = false;
+                window.Exit();
+                Assert.Equal((0, true), (closed, player.Playing));
+                // 設定改成結束程式：關閉視窗就真正結束，不再縮到系統匣；未儲存時一樣會詢問
+                var panelSettings = (SettingsPanel)window.FindName("SettingsTab");
+                var status = (TextBlock)window.FindName("Status");
+                void Choose(string name) => ((RadioButton)panelSettings.FindName(name)).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                Assert.Equal((true, false), (((RadioButton)panelSettings.FindName("CloseToTrayButton")).IsChecked, ((RadioButton)panelSettings.FindName("CloseToExitButton")).IsChecked));
+                Choose("CloseToExitButton");
+                Assert.Equal((false, true), (settings.CloseToTray, ((RadioButton)panelSettings.FindName("CloseToExitButton")).IsChecked));
+                Assert.Contains("關閉視窗就會停止", status.Text);
+                window.Close();
+                Assert.Equal((0, true), (closed, player.Playing));
+                Choose("CloseToTrayButton");
+                Assert.Contains("在系統匣繼續播放", status.Text);
+                window.Close();
+                Assert.Equal((2, 0), (hidden, closed));
+                Choose("CloseToExitButton");
+                accept = true;
+                window.Close();
+                Assert.Equal(3, prompts.Count(p => p.Contains("未儲存的變更")));
+                Assert.Equal((2, 1, false), (hidden, closed, player.Playing));
             }
             catch (Exception ex) { error = ex; }
         });
@@ -215,7 +327,7 @@ public class EngineAndWindowTests
         thread.Start();
         thread.Join();
         Assert.Null(error);
-        Assert.Equal((7, 7), (vendor.Paused, vendor.Resumed)); // 套用六次、載入一次
+        Assert.Equal((9, 9), (vendor.Paused, vendor.Resumed)); // 套用七次、載入兩次
     }
 
     static void CheckKeyMap(OnboardPanel panel, bool assigned)
@@ -306,7 +418,7 @@ public class EngineAndWindowTests
 
     static void PumpUntil(Func<bool> done)
     {
-        var limit = DateTime.UtcNow.AddSeconds(5);
+        var limit = DateTime.UtcNow.AddSeconds(15); // 魚可能剛好停下來休息
         while (!done())
         {
             Assert.True(DateTime.UtcNow < limit, "等待逾時");
@@ -321,6 +433,33 @@ public class EngineAndWindowTests
         store.Save([Macro.Create() with { Name = "範例", Hotkey = new(true, true, false, 0x31), Target = "notepad",
             Steps = [new(0x41, 30, false, true, 0), new(0x41, 30, false, false, 50)] }]);
         return store;
+    }
+
+    // 在螢幕範圍外真正顯示，確認視窗高度剛好容納內容
+    static void CaptureShown(Window window, string path)
+    {
+        (window.WindowStartupLocation, window.Left, window.Top, window.ShowActivated) = (WindowStartupLocation.Manual, -10000, -10000, false);
+        window.Show();
+        window.UpdateLayout();
+        var content = (FrameworkElement)window.Content;
+        Assert.InRange(window.ActualHeight, 150, 400);
+        Assert.InRange(window.ActualHeight - content.ActualHeight, -1, 1);
+        Assert.InRange(window.ActualWidth - content.ActualWidth, -1, 1);
+        Capture(content, path);
+        window.Close();
+    }
+
+    // 不顯示視窗，只繪製內容
+    static void CaptureContent(Window window, string path)
+    {
+        var content = (FrameworkElement)window.Content;
+        window.Content = null;
+        System.Windows.Documents.TextElement.SetFontSize(content, window.FontSize);
+        content.Measure(new Size(window.Width, double.PositiveInfinity));
+        content.Arrange(new Rect(0, 0, window.Width, content.DesiredSize.Height));
+        content.UpdateLayout();
+        Capture(content, path);
+        window.Close();
     }
 
     static void Capture(FrameworkElement root, string path)

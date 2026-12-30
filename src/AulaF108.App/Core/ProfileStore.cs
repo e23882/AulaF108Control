@@ -44,6 +44,13 @@ public sealed class ProfileStore(string folder)
         };
     }
 
+    /// <summary>刪除設定檔；不存在時不做任何事。</summary>
+    public void Delete(string name)
+    {
+        var path = PathOf(name);
+        if (File.Exists(path)) File.Delete(path);
+    }
+
     string PathOf(string name)
     {
         var clean = name.Trim();

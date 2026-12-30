@@ -2,6 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:m="clr-namespace:AulaF108.Macros"
         xmlns:o="clr-namespace:AulaF108.Onboard"
+        xmlns:s="clr-namespace:AulaF108.Settings"
         xmlns:ui="clr-namespace:AulaF108.Ui"
         Title="AULA F108 控制工具" Width="1200" Height="760" MinWidth="960" MinHeight="600"
         WindowStartupLocation="CenterScreen" FontSize="14" UseLayoutRounding="True"
@@ -25,7 +26,7 @@
                 ToolTip="最小化" AutomationProperties.Name="最小化"/>
         <Button x:Name="MaximizeButton" Content="&#xE922;" Style="{StaticResource CaptionButton}" Click="Maximize_Click"
                 ToolTip="最大化" AutomationProperties.Name="最大化"/>
-        <Button Content="&#xE8BB;" Style="{StaticResource CaptionButton}" Tag="#E81123" Click="Close_Click"
+        <Button x:Name="CloseButton" Content="&#xE8BB;" Style="{StaticResource CaptionButton}" Tag="#E81123" Click="Close_Click"
                 ToolTip="關閉" AutomationProperties.Name="關閉"/>
       </StackPanel>
 
@@ -83,6 +84,7 @@
         </TabItem>
         <TabItem Header="巨集" Style="{StaticResource ChipTab}"><m:MacroPanel x:Name="MacroTab"/></TabItem>
         <TabItem x:Name="OnboardPage" Header="鍵盤巨集" Style="{StaticResource ChipTab}"><o:OnboardPanel x:Name="OnboardTab"/></TabItem>
+        <TabItem x:Name="SettingsPage" Header="設定" Style="{StaticResource ChipTab}"><s:SettingsPanel x:Name="SettingsTab"/></TabItem>
       </TabControl>
       <!-- 啟動讀取鍵盤時蓋住全部分頁 -->
       <Border x:Name="LoadingMask" Grid.Row="1" Margin="20,0,20,12" CornerRadius="14" Background="#D90A1428" Visibility="Collapsed">

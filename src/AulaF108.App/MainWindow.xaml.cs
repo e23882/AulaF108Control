@@ -10,6 +10,7 @@ using AulaF108.Core;
 using AulaF108.Hardware;
 using AulaF108.Macros;
 using AulaF108.Onboard;
+using AulaF108.Settings;
 using AulaF108.Ui;
 using LightEffect = AulaF108.Core.Effect;
 
@@ -21,26 +22,35 @@ public partial class MainWindow : Window
     static readonly string[] Palette = ["#FF0000", "#FF7A00", "#FFD500", "#00FF00", "#00FFD5", "#0066FF", "#8000FF", "#FF00A8", "#FFFFFF", "#000000"];
     static readonly Brush InvalidText = ToBrush(new Rgb(0xFF, 0x8A, 0x8A));
     static readonly (LightEffect Effect, string Name)[] Effects =
-        [(LightEffect.Static, "固定顏色"), (LightEffect.Breathing, "呼吸"), (LightEffect.RainbowWave, "彩虹波浪"), (LightEffect.ColorCycle, "整體變色"), (LightEffect.Burst, "一觸即發")];
+        [(LightEffect.Static, "固定顏色"), (LightEffect.Breathing, "呼吸"), (LightEffect.RainbowWave, "彩虹波浪"), (LightEffect.ColorCycle, "整體變色"), (LightEffect.Burst, "一觸即發"), (LightEffect.Fish, "水魚")];
 
-    static readonly TimeSpan PreviewInterval = TimeSpan.FromMilliseconds(66), BurstPreviewInterval = TimeSpan.FromMilliseconds(16);
+    static readonly TimeSpan PreviewInterval = TimeSpan.FromMilliseconds(66), BurstPreviewInterval = TimeSpan.FromMilliseconds(16), FishPreviewInterval = TimeSpan.FromMilliseconds(33);
+    const int TrayStartAttempts = 5;
+    static readonly TimeSpan TrayRetryDelay = TimeSpan.FromSeconds(3);
+    static readonly TimeSpan SessionEndWait = TimeSpan.FromSeconds(5);
     const string NotApplied = "有變更尚未套用，鍵盤維持上次儲存的燈光。";
     readonly BurstPlayer player;
     readonly ProfileStore profiles;
     readonly LightMemory lightMemory;
+    readonly AppSettings settings;
     readonly IReadOnlyDictionary<KeySpot, Border> caps;
     readonly DispatcherTimer preview = new() { Interval = PreviewInterval };
     Lighting lighting = Lighting.Default.Paint(KeyLayout.Keys, new Rgb(0, 0x66, 0xFF));
     Rgb brush = new(255, 0, 0);
-    bool loading, saving, applied, resumeLights;
+    bool loading, saving, applied, startedInTray, exiting, sessionEnding;
+    LightEffect? resumeEffect;
 
-    public MainWindow(BurstPlayer player, ProfileStore profiles, MacroStore macros, OnboardService onboard, LightMemory lightMemory)
+    /// <summary>視窗已縮到系統匣，程式繼續執行。</summary>
+    public event Action? HiddenToTray;
+
+    public MainWindow(BurstPlayer player, ProfileStore profiles, MacroStore macros, OnboardService onboard, LightMemory lightMemory, AutoStart autoStart, AppSettings settings)
     {
         loading = true;
         InitializeComponent();
         this.player = player;
         this.profiles = profiles;
         this.lightMemory = lightMemory;
+        this.settings = settings;
         caps = KeyBoardView.Build(Board);
         EnablePainting();
         BuildSwatches();
@@ -51,11 +61,23 @@ public partial class MainWindow : Window
         Apply(lighting);
         MacroTab.Initialize(macros);
         OnboardTab.Initialize(onboard, macros, () => saving, PauseLightsAsync, ResumeLightsAsync);
+        SettingsTab.Initialize(autoStart, settings);
+        SettingsTab.CloseActionChanged += ShowCloseAction;
+        ShowCloseAction();
         Deactivated += (_, _) => MacroTab.WindowDeactivated();
         player.Failed += ex => Dispatcher.BeginInvoke(() => HandleFailure(ex));
         preview.Tick += (_, _) => RenderKeys();
         preview.Start();
-        Loaded += async (_, _) => await LoadFromKeyboardAsync();
+        IsVisibleChanged += (_, _) => { if (IsVisible) preview.Start(); else preview.Stop(); }; // 看不到時不更新預覽
+        Loaded += async (_, _) => { if (!startedInTray) await LoadFromKeyboardAsync(); };
+    }
+
+    void ShowCloseAction()
+    {
+        var action = settings.CloseToTray ? "關閉（縮到系統匣）" : "關閉（結束程式）";
+        CloseButton.ToolTip = action;
+        AutomationProperties.SetName(CloseButton, action);
+        if (Streaming) Status.Text = PlayingMessage(lighting.Effect);
     }
 
     void EnablePainting()
@@ -83,6 +105,7 @@ public partial class MainWindow : Window
     void Paint(KeySpot key)
     {
         if (lighting.Effect == LightEffect.Burst) player.Log.Add(key); // 只預覽發光，不改按鍵塗的顏色
+        else if (lighting.Effect == LightEffect.Fish) player.Log.Touch(key);
         else Change(lighting.Paint([key], brush));
     }
 
@@ -94,11 +117,16 @@ public partial class MainWindow : Window
         applied = live;
         if (live) player.Update(next);
         var burst = next.Effect == LightEffect.Burst;
-        preview.Interval = burst ? BurstPreviewInterval : PreviewInterval;
+        preview.Interval = burst ? BurstPreviewInterval : next.Effect == LightEffect.Fish ? FishPreviewInterval : PreviewInterval;
         SpeedSlider.IsEnabled = !burst; // 時間固定，沒有速度可調
         SpeedLabel.Opacity = burst ? 0.4 : 1;
-        FillButton.IsEnabled = !burst;
-        ColorHint.Text = burst ? "選擇的顏色就是發光的顏色。點按鍵可預覽。" : "點按鍵上色，按住可連續塗。選黑色可關燈。";
+        FillButton.IsEnabled = !next.Effect.IsLive();
+        ColorHint.Text = next.Effect switch
+        {
+            LightEffect.Burst => "選擇的顏色就是發光的顏色。點按鍵可預覽。",
+            LightEffect.Fish => "選擇的顏色就是魚的顏色，速度可調整游動快慢。點魚會嚇跑牠。",
+            _ => "點按鍵上色，按住可連續塗。選黑色可關燈。",
+        };
         ShowState();
         RenderKeys();
     }
@@ -109,7 +137,7 @@ public partial class MainWindow : Window
         EffectBox.SelectedIndex = Array.FindIndex(Effects, e => e.Effect == next.Effect);
         BrightnessSlider.Value = next.Brightness;
         SpeedSlider.Value = next.Speed;
-        if (next.Effect == LightEffect.Burst) HexBox.Text = next.BurstColor.ToHex();
+        if (next.Effect.IsLive()) HexBox.Text = next.BurstColor.ToHex();
         loading = false;
         Change(next);
     }
@@ -117,9 +145,10 @@ public partial class MainWindow : Window
     void RenderKeys()
     {
         var (now, presses) = (player.Log.NowMs, player.Log.Recent);
+        Fish? fish = lighting.Effect == LightEffect.Fish ? player.Log.Fish.At(now, lighting.Speed) : null;
         foreach (var (key, cap) in caps)
         {
-            var c = lighting.ColorAt(key, now / 1000, presses);
+            var c = lighting.ColorAt(key, now / 1000, presses, fish);
             if (cap.Background is SolidColorBrush shown && shown.Color == Color.FromRgb(c.R, c.G, c.B)) continue; // 沒變就不重畫
             cap.Background = ToBrush(c);
             ((TextBlock)cap.Child).Foreground = 0.299 * c.R + 0.587 * c.G + 0.114 * c.B > 140 ? Brushes.Black : Brushes.White;
@@ -143,7 +172,7 @@ public partial class MainWindow : Window
         if (!ok) return;
         brush = color;
         ShowColor();
-        if (!loading && lighting.Effect == LightEffect.Burst) Change(lighting with { BurstColor = color });
+        if (!loading && lighting.Effect.IsLive()) Change(lighting with { BurstColor = color });
     }
 
     void Fill_Click(object sender, RoutedEventArgs e) => Change(lighting.Paint(KeyLayout.Keys, brush));
@@ -154,21 +183,26 @@ public partial class MainWindow : Window
     {
         if (loading) return;
         var effect = Effects[EffectBox.SelectedIndex].Effect;
+        var liveChosen = effect.IsLive() && lighting.Effect != effect;
         Change(lighting with
         {
             Effect = effect, Brightness = BrightnessSlider.Value, Speed = SpeedSlider.Value,
-            BurstColor = effect == LightEffect.Burst ? brush : lighting.BurstColor, // 畫面上選的顏色就是發光的顏色
+            BurstColor = effect.IsLive() ? brush : lighting.BurstColor, // 畫面上選的顏色就是發光的顏色
         });
+        // 等下拉選單收起後再顯示
+        if (liveChosen) Dispatcher.BeginInvoke(() => ShowLiveNotice(effect), DispatcherPriority.Background);
     }
 
     async void Tabs_Changed(object sender, SelectionChangedEventArgs e)
     {
         // 分頁內的清單與下拉選單也會冒泡這個事件，只處理分頁本身的切換
-        if (e.OriginalSource == Tabs && OnboardPage.IsSelected) await OnboardTab.ReadAsync();
+        if (e.OriginalSource != Tabs) return;
+        if (SettingsPage.IsSelected) SettingsTab.Reload();
+        else if (OnboardPage.IsSelected) await OnboardTab.ReadAsync();
     }
 
-    /// <summary>啟動時讀取鍵盤目前的燈光並顯示在燈光分頁。期間蓋上遮罩，避免編輯內容被覆蓋。</summary>
-    public async Task LoadFromKeyboardAsync()
+    /// <summary>啟動時恢復上次由程式播放的燈效；沒有時讀取鍵盤目前的燈光並顯示在燈光分頁。期間蓋上遮罩，避免編輯內容被覆蓋。傳回是否成功。</summary>
+    public async Task<bool> LoadFromKeyboardAsync()
     {
         saving = true;
         Tabs.IsEnabled = false;
@@ -176,7 +210,14 @@ public partial class MainWindow : Window
         LoadingBar.IsIndeterminate = true;
         try
         {
-            if (await lightMemory.ReadAsync() is { } stored)
+            if (lightMemory.LoadLive() is { } live)
+            {
+                Apply(live);
+                await player.StartAsync(live);
+                applied = Streaming;
+                Status.Text = "已恢復上次的燈效。" + PlayingMessage(live.Effect);
+            }
+            else if (await lightMemory.ReadAsync() is { } stored)
             {
                 Apply(stored);
                 PickMainColor(stored);
@@ -184,8 +225,9 @@ public partial class MainWindow : Window
                 Status.Text = "已載入鍵盤目前的燈光設定。";
             }
             else Status.Text = "鍵盤目前使用內建燈效，無法顯示每顆鍵的顏色；下方為預設顏色，按「套用」才會改變鍵盤。";
+            return true;
         }
-        catch (Exception ex) { Status.Text = "無法讀取鍵盤的燈光設定：" + ex.Message; }
+        catch (Exception ex) { Status.Text = "無法載入燈光：" + ex.Message; return false; }
         finally
         {
             saving = false;
@@ -196,12 +238,55 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>不顯示視窗，直接在系統匣執行。剛登入時鍵盤可能還沒就緒，失敗會重試；傳回是否成功。</summary>
+    public async Task<bool> StartInTrayAsync()
+    {
+        startedInTray = true;
+        preview.Stop();
+        for (var attempt = 1; ; attempt++)
+        {
+            if (await LoadFromKeyboardAsync()) return true;
+            if (attempt == TrayStartAttempts) return false;
+            await Task.Delay(TrayRetryDelay);
+            if (IsVisible) return true; // 使用者已開啟視窗，畫面上會顯示原因，不再覆蓋操作
+        }
+    }
+
+    public void ShowFromTray()
+    {
+        Show();
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
+    }
+
+    /// <summary>真正結束程式；使用者取消或正在讀寫鍵盤時不會結束。</summary>
+    public void Exit()
+    {
+        if (exiting) return; // 正在詢問是否結束
+        exiting = true;
+        try { Close(); }
+        finally { exiting = false; }
+    }
+
+    /// <summary>Windows 正在登出或關機，接下來的關閉不可縮到系統匣或等待使用者回答。</summary>
+    public void PrepareForSessionEnd()
+    {
+        exiting = sessionEnding = true;
+        // 寫到一半就結束可能損壞鍵盤設定，先等讀寫完成
+        var limit = DateTime.UtcNow + SessionEndWait;
+        while ((OnboardTab.Busy || saving) && DateTime.UtcNow < limit)
+        {
+            Dispatcher.Invoke(() => { }, DispatcherPriority.Background);
+            Thread.Sleep(10);
+        }
+    }
+
     // 目前顏色選為鍵盤上最多按鍵使用的顏色
     void PickMainColor(Lighting stored) =>
         HexBox.Text = KeyLayout.Keys.GroupBy(stored.ColorOf).MaxBy(g => g.Count())!.Key.ToHex();
 
-    /// <summary>「一觸即發」要即時回應按鍵，鍵盤內建燈效做不到，所以由本程式播放，不寫入鍵盤。</summary>
-    bool Streaming => player.Playing && lighting.Effect == LightEffect.Burst;
+    /// <summary>畫面上選的燈效正由本程式播放中。</summary>
+    bool Streaming => player.PlayingEffect == lighting.Effect;
 
     async void Apply_Click(object sender, RoutedEventArgs e)
     {
@@ -212,19 +297,21 @@ public partial class MainWindow : Window
         try
         {
             if (player.Playing) await player.StopAsync();
-            if (wanted.Effect == LightEffect.Burst)
+            if (wanted.Effect.IsLive())
             {
                 Status.Text = "正在連接鍵盤…";
                 await player.StartAsync(wanted);
                 applied = Streaming;
                 if (applied) player.Update(lighting); // 連接期間可能又改了顏色
-                Status.Text = applied ? "播放中，按鍵盤上的鍵就會發光。由本程式播放；套用其他燈效或關閉程式就會結束。" : NotApplied;
+                Status.Text = !applied ? NotApplied : PlayingMessage(wanted.Effect)
+                    + (lightMemory.RememberLive(lighting) ? "" : "（無法記住這個燈效，下次開啟不會自動恢復。）");
                 return;
             }
             Status.Text = "正在備份並寫入鍵盤，請勿拔除…";
             await lightMemory.SaveAsync(wanted);
             applied = lighting == wanted;
-            Status.Text = applied ? SavedMessage(wanted.Effect) : NotApplied;
+            Status.Text = (applied ? SavedMessage(wanted.Effect) : NotApplied)
+                + (lightMemory.RememberLive(null) ? "" : "（無法清除先前記住的燈效，下次開啟仍會播放它。）");
         }
         catch (Exception ex) { applied = false; Status.Text = "套用失敗：" + ex.Message; }
         finally { saving = false; ApplyButton.IsEnabled = true; ShowState(); }
@@ -234,15 +321,15 @@ public partial class MainWindow : Window
     async Task PauseLightsAsync()
     {
         if (!player.Playing) return;
-        resumeLights = true;
+        resumeEffect = player.PlayingEffect;
         await player.StopAsync();
     }
 
     async Task ResumeLightsAsync()
     {
-        if (!resumeLights) return;
-        resumeLights = false;
-        if (lighting.Effect != LightEffect.Burst) { applied = false; ShowState(); return; } // 暫停期間改選了其他燈效
+        if (resumeEffect is not { } effect) return;
+        resumeEffect = null;
+        if (lighting.Effect != effect) { applied = false; ShowState(); return; } // 暫停期間改選了其他燈效
         try { await player.StartAsync(lighting); applied = Streaming; ShowState(); }
         catch (Exception ex) { HandleFailure(ex); }
     }
@@ -254,6 +341,21 @@ public partial class MainWindow : Window
         catch (Exception stop) { Status.Text = $"燈光中斷：{ex.Message}　原廠程式無法恢復：{stop.Message}"; }
         ShowState();
     }
+
+    /// <summary>說明由程式播放的燈效和存進鍵盤的有什麼不同。</summary>
+    void ShowLiveNotice(LightEffect effect)
+    {
+        var (name, usage) = effect == LightEffect.Fish
+            ? ("水魚", "按「套用」後，魚才會在鍵盤上游動；按到魚所在的鍵，魚會快速游走。")
+            : ("一觸即發", "按「套用」後，按鍵盤上的鍵才會發光。");
+        var closing = settings.CloseToTray
+            ? "關閉視窗會縮到系統匣，繼續播放。\n・結束程式後會停止，下次開啟時自動恢復。"
+            : "關閉視窗會結束程式並停止播放，下次開啟時自動恢復。\n・想繼續播放，可在「設定」改成縮到系統匣。";
+        Prompt.Tell(name + "模式", $"{name}由本程式即時播放，不會存進鍵盤。\n\n・{usage}\n・播放期間會偵測這把鍵盤的按鍵位置，不會儲存按鍵內容。\n・{closing}");
+    }
+
+    string PlayingMessage(LightEffect effect) =>
+        (effect == LightEffect.Fish ? "播放中，按到魚時牠會快速游走。" : "播放中，按鍵盤上的鍵就會發光。") + (settings.CloseToTray ? "由本程式播放；關閉視窗後會在系統匣繼續播放。" : "由本程式播放；關閉視窗就會停止，下次開啟時自動恢復。");
 
     // 內建燈效由鍵盤自己執行，細節會和畫面預覽略有不同
     static string SavedMessage(LightEffect effect) => effect switch
@@ -310,16 +412,32 @@ public partial class MainWindow : Window
     protected override void OnClosing(CancelEventArgs e)
     {
         base.OnClosing(e);
+        if (!exiting && settings.CloseToTray)
+        {
+            e.Cancel = true;
+            MacroTab.DisableMacros();
+            Hide();
+            HiddenToTray?.Invoke();
+            return;
+        }
+        exiting = true; // 詢問期間不可再次結束
+        StopBeforeExit(e);
+        if (e.Cancel && !sessionEnding) exiting = false;
+    }
+
+    void StopBeforeExit(CancelEventArgs e)
+    {
         if (OnboardTab.Busy || saving)
         {
             e.Cancel = true;
-            MessageBox.Show(this, "正在讀寫鍵盤，請等完成後再關閉。", Title);
+            if (!sessionEnding) Prompt.Tell("請稍候", "正在讀寫鍵盤，請等完成後再結束程式。");
             return;
         }
-        if (!MacroTab.ConfirmDiscard()) { e.Cancel = true; return; }
+        if (!sessionEnding && !MacroTab.ConfirmDiscard()) { e.Cancel = true; return; }
         MacroTab.Shutdown();
         preview.Stop();
+        if (Streaming) lightMemory.RememberLive(lighting); // 播放中調整過的顏色、亮度與速度
         try { player.StopAsync().GetAwaiter().GetResult(); } // 播放引擎不會回到 UI 執行緒，等待不會卡死
-        catch (Exception ex) when (ex is IOException or Win32Exception) { MessageBox.Show(this, "原廠程式無法自動恢復：" + ex.Message, Title); }
+        catch (Exception ex) when (ex is IOException or Win32Exception) { if (!sessionEnding) Prompt.Tell("原廠程式無法自動恢復", ex.Message); }
     }
 }
