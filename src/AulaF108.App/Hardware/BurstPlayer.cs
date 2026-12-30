@@ -15,6 +15,9 @@ public sealed class BurstPlayer(LightEngine engine, PressLog log, Func<Action<Ke
     /// <summary>播放意外中斷時觸發，來自背景執行緒。</summary>
     public event Action<Exception>? Failed { add => engine.Failed += value; remove => engine.Failed -= value; }
 
+    /// <summary>斷線並開始重新連線時為 true，恢復播放時為 false；來自背景執行緒。</summary>
+    public event Action<bool>? Reconnecting { add => engine.Reconnecting += value; remove => engine.Reconnecting -= value; }
+
     public void Update(Lighting lighting) => engine.Update(lighting);
 
     public async Task StartAsync(Lighting lighting)

@@ -67,14 +67,75 @@ public class EngineAndWindowTests
     public async Task Reports_failure_and_can_still_stop()
     {
         var (vendor, keyboard) = (new FakeVendor(), new FakeKeyboard(fail: true));
-        var engine = new LightEngine(() => keyboard, vendor);
+        var opened = 0;
+        var engine = new LightEngine(() => { opened++; return keyboard; }, vendor, reconnectMs: 5);
         var failed = new TaskCompletionSource<Exception>();
         engine.Failed += failed.SetResult;
         await engine.StartAsync();
-        Assert.Equal("拔線", (await failed.Task.WaitAsync(TimeSpan.FromSeconds(5))).Message);
+        Assert.Contains("已停止播放以保護鍵盤", (await failed.Task.WaitAsync(TimeSpan.FromSeconds(5))).Message);
+        Assert.Equal(4, opened); // 重新連線三次後放棄
         await engine.StopAsync();
         Assert.True(keyboard.Disposed);
         Assert.Equal(1, vendor.Resumed);
+    }
+
+    [Fact]
+    public async Task Reconnects_after_a_drop()
+    {
+        var (broken, healthy, vendor) = (new FakeKeyboard(fail: true), new FakeKeyboard(), new FakeVendor());
+        var opened = 0;
+        var engine = new LightEngine(() => ++opened switch { 1 => broken, 2 => throw new IOException("還沒接上"), _ => healthy }, vendor, reconnectMs: 5);
+        var states = new System.Collections.Concurrent.ConcurrentQueue<bool>();
+        engine.Reconnecting += states.Enqueue;
+        await engine.StartAsync();
+        await healthy.First.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(broken.Disposed);
+        Assert.Equal([true, false], states);
+        await engine.StopAsync();
+        Assert.Equal((1, 1), (vendor.Paused, vendor.Resumed));
+    }
+
+    [Fact]
+    public async Task Can_stop_while_reconnecting()
+    {
+        var opened = 0;
+        var engine = new LightEngine(() => ++opened == 1 ? new FakeKeyboard(fail: true) : throw new IOException("沒有鍵盤"), new FakeVendor(), reconnectMs: 5);
+        var waiting = new TaskCompletionSource();
+        engine.Reconnecting += _ => waiting.TrySetResult();
+        await engine.StartAsync();
+        await waiting.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await engine.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    sealed class TimedKeyboard : IKeyboard
+    {
+        public readonly System.Collections.Concurrent.ConcurrentQueue<TimeSpan> At = [];
+        readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+        public void Send(byte[] packet) => At.Enqueue(clock.Elapsed);
+        public void Dispose() { }
+    }
+
+    // 連續快速按鍵時，也不可比最短間隔更密
+    [Theory]
+    [InlineData(Effect.Burst)]
+    [InlineData(Effect.Fish)]
+    [InlineData(Effect.Explosion)]
+    public async Task Never_floods_the_keyboard(Effect effect)
+    {
+        var (keyboard, presses) = (new TimedKeyboard(), new PressLog());
+        var engine = new LightEngine(() => keyboard, new FakeVendor(), presses);
+        engine.Update(Lighting.Default with { Effect = effect });
+        await engine.StartAsync();
+        for (var i = 0; i < 100; i++)
+        {
+            var key = KeyLayout.Keys[i % KeyLayout.Keys.Count];
+            presses.Add(key); presses.Touch(key); presses.Hold(key, i % 2 == 0);
+            await Task.Delay(10);
+        }
+        await engine.StopAsync();
+        var gaps = keyboard.At.Zip(keyboard.At.Skip(1), (a, b) => (b - a).TotalMilliseconds).ToList();
+        Assert.True(gaps.Count >= 5);
+        Assert.True(gaps.Min() >= LightEngine.MinInterval.TotalMilliseconds - 1, $"最短間隔 {gaps.Min():0.0} ms");
     }
 
     [Fact]

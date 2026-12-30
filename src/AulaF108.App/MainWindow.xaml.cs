@@ -67,6 +67,10 @@ public partial class MainWindow : Window
         ShowCloseAction();
         Deactivated += (_, _) => MacroTab.WindowDeactivated();
         player.Failed += ex => Dispatcher.BeginInvoke(() => HandleFailure(ex));
+        player.Reconnecting += waiting => Dispatcher.BeginInvoke(() =>
+        {
+            if (player.Playing) Status.Text = waiting ? "鍵盤斷線了，正在自動重新連線…" : "鍵盤剛才斷線，已自動恢復播放。";
+        });
         preview.Tick += (_, _) => RenderKeys();
         preview.Start();
         IsVisibleChanged += (_, _) => { if (IsVisible) preview.Start(); else preview.Stop(); }; // 看不到時不更新預覽

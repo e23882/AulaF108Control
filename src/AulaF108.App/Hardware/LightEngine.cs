@@ -1,13 +1,17 @@
+using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using AulaF108.Core;
 
 namespace AulaF108.Hardware;
 
 /// <summary>在背景持續傳送燈光；鍵盤一段時間沒收到資料就會恢復內建燈效。</summary>
-public sealed class LightEngine(Func<IKeyboard> open, IVendorDriver vendor, PressLog? presses = null)
+public sealed class LightEngine(Func<IKeyboard> open, IVendorDriver vendor, PressLog? presses = null, int reconnectMs = 2000)
 {
-    static readonly TimeSpan AnimatedInterval = TimeSpan.FromMilliseconds(66);
-    static readonly TimeSpan FishInterval = TimeSpan.FromMilliseconds(33); // 漸亮只有半秒，更新要夠密才平滑
+    /// <summary>任何燈效都不會傳送得比這更密；實機在密集傳送時會從 USB 斷線。</summary>
+    public static readonly TimeSpan MinInterval = TimeSpan.FromMilliseconds(66);
+    const int MaxDrops = 3; // 這段時間內斷線超過次數就停止播放，避免反覆刺激鍵盤
+    static readonly TimeSpan DropWindow = TimeSpan.FromMinutes(10);
     static readonly TimeSpan StaticInterval = TimeSpan.FromMilliseconds(250);
     readonly PressLog log = presses ?? new();
     readonly SemaphoreSlim gate = new(1, 1);
@@ -18,6 +22,8 @@ public sealed class LightEngine(Func<IKeyboard> open, IVendorDriver vendor, Pres
 
     /// <summary>燈光意外中斷時觸發，來自背景執行緒。</summary>
     public event Action<Exception>? Failed;
+    /// <summary>斷線並開始重新連線時為 true，恢復播放時為 false；來自背景執行緒。</summary>
+    public event Action<bool>? Reconnecting;
 
     public void Update(Lighting lighting) => current = lighting;
 
@@ -67,27 +73,61 @@ public sealed class LightEngine(Func<IKeyboard> open, IVendorDriver vendor, Pres
         TimeBeginPeriod(1); // 預設計時精度約 15 毫秒，不足以表現 10 毫秒的延遲
         try
         {
-            using (keyboard)
-                while (!token.IsCancellationRequested)
+            DateTime[] drops = [];
+            for (var active = keyboard; active is not null; active = Reopen(token))
+            {
+                try { using (active) Play(active, token); return; }
+                catch (IOException ex)
                 {
-                    var (lighting, presses, holds, now) = (current, log.Recent, log.Holds, log.NowMs);
-                    var fish = lighting.Effect == Effect.Fish ? log.Fish.SceneAt(now, lighting.Speed) : null;
-                    keyboard.Send(Protocol.Frame(key => lighting.ColorAt(key, now / 1000, presses, fish, holds)));
-                    WaitHandle.WaitAny([token.WaitHandle, log.Pressed], WaitTime(lighting, presses, holds));
+                    var now = DateTime.UtcNow;
+                    drops = [.. drops.Where(d => now - d < DropWindow), now];
+                    if (drops.Length > MaxDrops)
+                        throw new IOException($"鍵盤在 {DropWindow.TotalMinutes:0} 分鐘內斷線超過 {MaxDrops} 次，已停止播放以保護鍵盤。（{ex.Message}）", ex);
+                    Reconnecting?.Invoke(true);
                 }
+            }
         }
         catch (Exception ex) { Failed?.Invoke(ex); }
         finally { TimeEndPeriod(1); }
     }
 
-    // 一觸即發與 Explosion 只在畫面改變的時間點傳送，其他時候維持最低頻率；水魚的波浪持續流動，魚移動時再提早傳送
+    void Play(IKeyboard keyboard, CancellationToken token)
+    {
+        while (!token.IsCancellationRequested)
+        {
+            var (lighting, presses, holds, now) = (current, log.Recent, log.Holds, log.NowMs);
+            var fish = lighting.Effect == Effect.Fish ? log.Fish.SceneAt(now, lighting.Speed) : null;
+            keyboard.Send(Protocol.Frame(key => lighting.ColorAt(key, now / 1000, presses, fish, holds)));
+            var sent = Stopwatch.StartNew(); // 從傳送完成起算，鍵盤處理得慢時也留有空檔
+            WaitHandle.WaitAny([token.WaitHandle, log.Pressed], WaitTime(lighting, presses, holds));
+            var rest = MinInterval - sent.Elapsed;
+            if (rest > TimeSpan.Zero) token.WaitHandle.WaitOne(TimeSpan.FromMilliseconds(Math.Ceiling(rest.TotalMilliseconds)));
+        }
+    }
+
+    /// <summary>等鍵盤重新接上；停止播放時傳回 null。</summary>
+    IKeyboard? Reopen(CancellationToken token)
+    {
+        while (!token.WaitHandle.WaitOne(reconnectMs))
+        {
+            try
+            {
+                var keyboard = open();
+                Reconnecting?.Invoke(false);
+                return keyboard;
+            }
+            catch (IOException) { /* 還沒接上，稍後再試 */ }
+        }
+        return null;
+    }
+
+    // 一觸即發與 Explosion 只在畫面改變的時間點傳送，其他時候維持最低頻率；水魚的波浪持續流動
     TimeSpan WaitTime(Lighting lighting, IEnumerable<KeyPress> presses, IEnumerable<KeyHold> holds) => lighting.Effect switch
     {
         Effect.Static => StaticInterval,
         Effect.Burst => Until(Burst.NextChangeMs(log.NowMs, presses)),
         Effect.Explosion => Until(Explosion.NextChangeMs(log.NowMs, holds)),
-        Effect.Fish => TimeSpan.FromMilliseconds(Math.Clamp(Math.Ceiling(log.Fish.WaitMs(log.NowMs)), 1, FishInterval.TotalMilliseconds)),
-        _ => AnimatedInterval,
+        _ => MinInterval,
     };
 
     static TimeSpan Until(double? nextMs) =>
