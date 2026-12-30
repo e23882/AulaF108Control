@@ -1,0 +1,24 @@
+<!-- 程式共用的提示視窗，取代原生的 MessageBox -->
+<Window x:Class="AulaF108.Ui.Prompt" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:ui="clr-namespace:AulaF108.Ui"
+        Width="460" SizeToContent="Height" ResizeMode="NoResize" ShowInTaskbar="False" FontSize="14" UseLayoutRounding="True">
+  <WindowChrome.WindowChrome>
+    <WindowChrome CaptionHeight="52" GlassFrameThickness="-1" CornerRadius="0" ResizeBorderThickness="0" UseAeroCaptionButtons="False"/>
+  </WindowChrome.WindowChrome>
+  <Grid Background="#0A1428">
+    <Border BorderBrush="#404CC2FF" BorderThickness="1"/>
+    <StackPanel Margin="24,20,24,20" TextElement.FontFamily="{StaticResource TextFont}"
+                TextElement.Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+      <StackPanel Orientation="Horizontal">
+        <TextBlock x:Name="Glyph" Style="{StaticResource Icon}" FontSize="20" Foreground="{DynamicResource AccentFillColorDefaultBrush}"/>
+        <TextBlock x:Name="Heading" Margin="10,0,0,0" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+      </StackPanel>
+      <TextBlock x:Name="Message" Margin="0,16,0,24" TextWrapping="Wrap" LineHeight="23"/>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+        <Button x:Name="CancelButton" Style="{StaticResource ChipButton}" Height="42" MinWidth="88" Margin="0,0,10,0" IsCancel="True"/>
+        <Button x:Name="AcceptButton" Style="{StaticResource PrimaryButton}" Click="Accept_Click"/>
+      </StackPanel>
+    </StackPanel>
+    <ui:RippleLayer/>
+  </Grid>
+</Window>

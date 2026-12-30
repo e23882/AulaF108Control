@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using AulaF108.Ui;
 
 namespace AulaF108.Macros;
 
@@ -62,10 +63,20 @@ public partial class MacroPanel : UserControl
         runner = null;
     }
 
+    /// <summary>停用巨集；視窗縮到系統匣時呼叫，避免看不到狀態時誤觸。</summary>
+    public void DisableMacros()
+    {
+        if (runner is null) return;
+        runner.Dispose();
+        runner = null;
+        Status.Text = "巨集已停用。";
+        ShowEnabled();
+    }
+
     public void WindowDeactivated() => EndCapture();
 
     public bool ConfirmDiscard() => !dirty ||
-        MessageBox.Show("這個巨集有未儲存的變更，要捨棄嗎？", "AULA F108", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+        Prompt.Ask("尚未儲存", "這個巨集有未儲存的變更，要捨棄嗎？", "捨棄變更", "繼續編輯");
 
     void Show(Macro macro)
     {
@@ -115,7 +126,7 @@ public partial class MacroPanel : UserControl
     void Delete_Click(object sender, RoutedEventArgs e)
     {
         if (MacroList.SelectedItem is not Macro macro) return;
-        if (MessageBox.Show($"要刪除「{macro.Name}」嗎？", "AULA F108", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        if (!Prompt.Ask("刪除巨集", $"要刪除「{macro.Name}」嗎？", "刪除")) return;
         var next = macros.RemoveAll(m => m.Id == macro.Id);
         if (Commit(next, $"已刪除「{macro.Name}」。")) RefreshList(next.FirstOrDefault());
     }
@@ -157,14 +168,14 @@ public partial class MacroPanel : UserControl
                 runner.Message += text => Status.Text = text;
                 Status.Text = "巨集已啟用，只在適用程式的視窗中觸發。Ctrl+Alt+Backspace 可緊急停止。";
             }
-            else
-            {
-                runner.Dispose();
-                runner = null;
-                Status.Text = "巨集已停用。";
-            }
+            else DisableMacros();
         }
         catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception) { Status.Text = ex.Message; }
+        ShowEnabled();
+    }
+
+    void ShowEnabled()
+    {
         EnableButton.Content = runner is null ? "啟用巨集" : "停用巨集";
         StateBadge.Content = runner is null ? "未啟用" : "已啟用";
         StateBadge.Tag = runner is null ? null : "Active";

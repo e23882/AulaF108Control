@@ -1,0 +1,20 @@
+<!-- 右下角的短暫通知，取代原生的系統匣通知；不搶走輸入焦點 -->
+<Window x:Class="AulaF108.Ui.Toast" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="AULA F108 控制工具"
+        Width="360" SizeToContent="Height" ResizeMode="NoResize" ShowInTaskbar="False" ShowActivated="False" Topmost="True"
+        Focusable="False" FontSize="14" UseLayoutRounding="True" Cursor="Hand" ToolTip="點一下關閉">
+  <WindowChrome.WindowChrome>
+    <WindowChrome CaptionHeight="0" GlassFrameThickness="-1" CornerRadius="0" ResizeBorderThickness="0" UseAeroCaptionButtons="False"/>
+  </WindowChrome.WindowChrome>
+  <Grid Background="#0A1428">
+    <Border BorderBrush="#404CC2FF" BorderThickness="1"/>
+    <StackPanel Margin="20,16" TextElement.FontFamily="{StaticResource TextFont}"
+                TextElement.Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+      <StackPanel Orientation="Horizontal">
+        <TextBlock Text="&#xE765;" Style="{StaticResource Icon}" Foreground="{DynamicResource AccentFillColorDefaultBrush}"/>
+        <TextBlock Text="AULA F108 控制工具" Margin="10,0,0,0" FontWeight="SemiBold"/>
+      </StackPanel>
+      <TextBlock x:Name="Message" Margin="0,10,0,0" TextWrapping="Wrap" LineHeight="22" AutomationProperties.LiveSetting="Polite"/>
+    </StackPanel>
+  </Grid>
+</Window>

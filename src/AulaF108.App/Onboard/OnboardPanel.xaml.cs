@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using AulaF108.Macros;
+using AulaF108.Ui;
 using Microsoft.Win32;
 
 namespace AulaF108.Onboard;
@@ -105,7 +106,7 @@ public partial class OnboardPanel : UserControl
     }
 
     static bool Confirm(string text) =>
-        MessageBox.Show(text, "AULA F108", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
+        Prompt.Ask("請確認", text, "確定");
 
     async void Read_Click(object sender, RoutedEventArgs e) => await ReadAsync();
 
