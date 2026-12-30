@@ -8,11 +8,11 @@ public interface IConfigTransport : IDisposable
     byte[] Receive();
 }
 
-/// <summary>讀寫鍵盤設定的封包。只開放按鍵表與巨集區。</summary>
+/// <summary>讀寫鍵盤設定的封包。只開放按鍵表、燈光設定、巨集與自訂顏色。</summary>
 public sealed class ConfigLink(IConfigTransport transport, int delayMs = 20)
 {
     const int Chunk = 512, Header = 8, PacketSize = 520;
-    public const byte Keys = 3, Macros = 5;
+    public const byte Keys = 3, Light = 4, Macros = 5, Colors = 6;
 
     static byte[] Frame(int command, int sub, int total, int index, int length)
     {
@@ -21,7 +21,7 @@ public sealed class ConfigLink(IConfigTransport transport, int delayMs = 20)
         return p;
     }
 
-    static void Check(byte block) { if (block is not (Keys or Macros)) throw new ArgumentOutOfRangeException(nameof(block)); }
+    static void Check(byte block) { if (block is not (Keys or Light or Macros or Colors)) throw new ArgumentOutOfRangeException(nameof(block)); }
     void Wait(int factor = 1) { if (delayMs > 0) Thread.Sleep(delayMs * factor); }
 
     /// <summary>讀兩次，內容一致才採用。</summary>
