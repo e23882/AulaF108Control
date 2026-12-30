@@ -18,7 +18,7 @@ public readonly record struct Fish(Cell Tail, Cell Heading, Cell Side, bool Turn
 {
     public const int Columns = 22, Rows = 6, Length = 3;
 
-    const double BodyLevel = 1, GlowLevel = 0.3;
+    public const double BodyLevel = 1, GlowLevel = 0.3;
 
     // (往前幾格, 往側邊幾格)
     static readonly (int Ahead, int Aside)[] Straight = [(0, 0), (1, 0), (2, 0)];
@@ -27,7 +27,7 @@ public readonly record struct Fish(Cell Tail, Cell Heading, Cell Side, bool Turn
 
     // 各排按鍵左右錯開；格線從 0.25 開始，每顆一般按鍵剛好對應一格，寬鍵對應多格
     const double GridLeft = 0.25;
-    static readonly ImmutableDictionary<int, ImmutableArray<Cell>> KeyCells = KeyLayout.Keys.ToImmutableDictionary(k => k.Id, CellsOf);
+    internal static readonly ImmutableDictionary<int, ImmutableArray<Cell>> KeyCells = KeyLayout.Keys.ToImmutableDictionary(k => k.Id, CellsOf);
 
     static ImmutableArray<Cell> CellsOf(KeySpot key)
     {
@@ -69,6 +69,31 @@ public readonly record struct Fish(Cell Tail, Cell Heading, Cell Side, bool Turn
     static bool Inside(Cell c) => c.X is >= 0 and < Columns && c.Y is >= 0 and < Rows;
 }
 
+/// <summary>某一刻的魚，以及牠離開後還沒完全變暗的光暈。Trail 記錄每一格離開的時間。</summary>
+public sealed record FishScene(Fish Fish, ImmutableDictionary<Cell, double> Trail, double NowMs)
+{
+    /// <summary>光暈從離開到完全變暗的時間。</summary>
+    public const double FadeMs = 1500;
+
+    public static FishScene Of(Fish fish) => new(fish, ImmutableDictionary<Cell, double>.Empty, 0);
+
+    public Rgb ColorOf(KeySpot key, Rgb fishColor, Rgb water)
+    {
+        var level = Fish.LevelOf(key);
+        return level > 0 ? fishColor.Scale(level) : water.Mix(fishColor.Scale(Fish.GlowLevel), Fading(key));
+    }
+
+    // 殘留光暈的比例：和呼吸燈相同的餘弦曲線，開始與結束都平緩
+    double Fading(KeySpot key)
+    {
+        var strongest = 0.0;
+        foreach (var cell in Fish.KeyCells[key.Id])
+            if (Trail.TryGetValue(cell, out var left))
+                strongest = Math.Max(strongest, (1 + Math.Cos(Math.PI * Math.Clamp((NowMs - left) / FadeMs, 0, 1))) / 2);
+        return strongest;
+    }
+}
+
 /// <summary>
 /// 讓魚隨時間隨機游動：大部分時間慢慢游，偶爾快速衝一小段或停下來休息，碰到邊緣就轉彎掉頭，被按到就快速逃走。
 /// 畫面預覽與鍵盤播放共用同一隻，可從不同執行緒呼叫。
@@ -92,6 +117,7 @@ public sealed class FishTank(Random? random = null)
     readonly Lock gate = new();
     readonly Random random = random ?? new Random();
     Fish? fish;
+    ImmutableDictionary<Cell, double> trail = ImmutableDictionary<Cell, double>.Empty;
     double nextMs;
     int dashSteps, fleeSteps;
     bool turnAway, resting;
@@ -117,13 +143,29 @@ public sealed class FishTank(Random? random = null)
             }
             else if (nowMs >= nextMs)
             {
-                current = Next(current);
+                var next = Next(current);
+                trail = Leave(current, next, nowMs);
+                current = next;
                 var step = NextStepMs(speed);
                 nextMs = Math.Max(nextMs + step, nowMs + step / 2); // 補回計時誤差，但不連續追趕
             }
             fish = current;
             return current;
         }
+    }
+
+    /// <summary>和 <see cref="At"/> 相同，並包含正在變暗的光暈。</summary>
+    public FishScene SceneAt(double nowMs, double speed)
+    {
+        lock (gate) return new(At(nowMs, speed), trail, nowMs);
+    }
+
+    // 魚離開的格子開始變暗；重新被魚照亮或已經全暗的格子不再記錄
+    ImmutableDictionary<Cell, double> Leave(Fish before, Fish after, double nowMs)
+    {
+        var lit = after.Body.Concat(after.Glow).ToHashSet();
+        return trail.RemoveRange(trail.Where(t => lit.Contains(t.Key) || nowMs - t.Value >= FishScene.FadeMs).Select(t => t.Key))
+            .SetItems(before.Body.Concat(before.Glow).Where(c => !lit.Contains(c)).Select(c => KeyValuePair.Create(c, nowMs)));
     }
 
     /// <summary>按下 <paramref name="key"/>；按在魚身上時立刻逃走並傳回 true。</summary>

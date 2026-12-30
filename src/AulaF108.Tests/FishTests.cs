@@ -173,10 +173,34 @@ public class FishTests
     public void Body_is_full_and_glow_is_thirty_percent()
     {
         var light = Lighting.Default.Paint(KeyLayout.Keys, new Rgb(0, 0, 255)) with { Effect = Effect.Fish, BurstColor = new(200, 0, 0) };
-        var fish = new Fish(new(5, 2), Right, Down);
+        var fish = FishScene.Of(new Fish(new(5, 2), Right, Down));
         Assert.Equal(3, KeyLayout.Keys.Count(k => light.ColorAt(k, 0, null, fish).R == 200));
         Assert.Equal(8, KeyLayout.Keys.Count(k => light.ColorAt(k, 0, null, fish).R == 60));
         Assert.Equal(KeyLayout.Keys.Count - 11, KeyLayout.Keys.Count(k => light.ColorAt(k, 0, null, fish) == Water.ColorAt(k, 0)));
         Assert.Equal(8, KeyLayout.Keys.Count(k => (light with { Brightness = 0.5 }).ColorAt(k, 0, null, fish).R == 30)); // 亮度滑桿等比例調整
+    }
+
+    [Fact]
+    public void Left_glow_fades_out_like_breathing()
+    {
+        var light = Lighting.Default with { Effect = Effect.Fish, BurstColor = new(200, 0, 0) };
+        var tank = new FishTank(new Random(5));
+        var before = tank.At(0, 0);
+        var now = 0.0;
+        Fish after;
+        do after = tank.At(now += 10, 0); while (after == before);
+        var left = KeyLayout.Keys.Where(k => before.LevelOf(k) > 0 && after.LevelOf(k) == 0).ToList();
+        Assert.NotEmpty(left);
+
+        int Red(KeySpot key, double age) => light.ColorAt(key, 0, null, tank.SceneAt(now + age, 0) with { Fish = after }).R;
+        foreach (var key in left)
+        {
+            Assert.Equal(60, Red(key, 0)); // 剛離開時和光暈一樣是 30%
+            var levels = Enumerable.Range(0, 16).Select(i => Red(key, i * 100)).ToList();
+            Assert.Equal(levels.OrderDescending(), levels); // 只會變暗
+            Assert.InRange(levels.Zip(levels.Skip(1), (a, b) => a - b).Max(), 1, 8); // 沒有突然熄滅
+            Assert.InRange(levels[7], 25, 35); // 一半時間約剩一半
+            Assert.Equal(0, levels[15]); // 1.5 秒後完全融回水面
+        }
     }
 }

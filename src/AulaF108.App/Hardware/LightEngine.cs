@@ -70,7 +70,7 @@ public sealed class LightEngine(Func<IKeyboard> open, IVendorDriver vendor, Pres
                 while (!token.IsCancellationRequested)
                 {
                     var (lighting, presses, now) = (current, log.Recent, log.NowMs);
-                    Fish? fish = lighting.Effect == Effect.Fish ? log.Fish.At(now, lighting.Speed) : null;
+                    var fish = lighting.Effect == Effect.Fish ? log.Fish.SceneAt(now, lighting.Speed) : null;
                     keyboard.Send(Protocol.Frame(key => lighting.ColorAt(key, now / 1000, presses, fish)));
                     WaitHandle.WaitAny([token.WaitHandle, log.Pressed], WaitTime(lighting, presses));
                 }

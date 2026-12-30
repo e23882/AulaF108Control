@@ -145,7 +145,7 @@ public partial class MainWindow : Window
     void RenderKeys()
     {
         var (now, presses) = (player.Log.NowMs, player.Log.Recent);
-        Fish? fish = lighting.Effect == LightEffect.Fish ? player.Log.Fish.At(now, lighting.Speed) : null;
+        var fish = lighting.Effect == LightEffect.Fish ? player.Log.Fish.SceneAt(now, lighting.Speed) : null;
         foreach (var (key, cap) in caps)
         {
             var c = lighting.ColorAt(key, now / 1000, presses, fish);

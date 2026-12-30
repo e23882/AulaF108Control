@@ -24,6 +24,14 @@ public readonly record struct Rgb(byte R, byte G, byte B)
         return new Rgb((byte)Math.Round(R * f), (byte)Math.Round(G * f), (byte)Math.Round(B * f));
     }
 
+    /// <summary>往 <paramref name="other"/> 混合；0 為原色，1 為對方的顏色。</summary>
+    public Rgb Mix(Rgb other, double amount)
+    {
+        var f = Math.Clamp(amount, 0, 1);
+        byte Blend(byte from, byte to) => (byte)Math.Round(from + (to - from) * f);
+        return new Rgb(Blend(R, other.R), Blend(G, other.G), Blend(B, other.B));
+    }
+
     /// <summary>飽和度與亮度全滿的色相，hue 以 1 為一圈。</summary>
     public static Rgb FromHue(double hue)
     {
