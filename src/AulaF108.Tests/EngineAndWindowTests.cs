@@ -148,6 +148,7 @@ public class EngineAndWindowTests
                     PumpUntil(() => !panel.Busy);
                     Assert.StartsWith(visit == 1 ? "操作失敗" : "讀取完成", ((TextBlock)panel.FindName("Status")).Text);
                     Assert.Equal(Visibility.Collapsed, mask.Visibility); // 讀取失敗也要移除遮罩
+                    CheckKeyMap(panel, assigned: visit == 2);
                     ((ComboBox)panel.FindName("TargetKeyBox")).SelectedIndex = visit; // 分頁內的選取不可觸發讀取
                     Assert.False(panel.Busy);
                     root.UpdateLayout();
@@ -165,6 +166,29 @@ public class EngineAndWindowTests
         thread.Join();
         Assert.Null(error);
         Assert.Equal((6, 6), (vendor.Paused, vendor.Resumed)); // 套用五次、載入一次
+    }
+
+    static void CheckKeyMap(OnboardPanel panel, bool assigned)
+    {
+        var caps = ((Canvas)panel.FindName("KeyMap")).Children.OfType<Border>().ToList();
+        Assert.Equal(AulaF108.Core.KeyLayout.Keys.Count, caps.Count);
+        Assert.Equal(MacroKey.All.Count, caps.Count(c => c.ToolTip is not null));
+        Border Cap(string name) => caps.Single(c => c.ToolTip is string tip && tip.StartsWith(name + "："));
+        void Click(Border cap) => cap.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0,
+            System.Windows.Input.MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonDownEvent });
+        var target = (ComboBox)panel.FindName("TargetKeyBox");
+        var list = (ListBox)panel.FindName("KeyList");
+
+        Assert.Equal(assigned ? "Pause：範例" : "Pause：尚未讀取", Cap("Pause").ToolTip);
+        Click(Cap("Pause"));
+        Assert.Equal("Pause", target.SelectedItem.ToString());
+        Assert.Equal(assigned, list.SelectedItem is not null);
+        Click(Cap("F5"));
+        Assert.Equal("F5", target.SelectedItem.ToString());
+        Assert.Null(list.SelectedItem);
+        Assert.Equal((2, 1), (Cap("F5").BorderThickness.Left, Cap("Pause").BorderThickness.Left));
+        Click(caps.First(c => c.ToolTip is null)); // 不開放的按鍵沒有反應
+        Assert.Equal("F5", target.SelectedItem.ToString());
     }
 
     /// <summary>開啟巨集列的選單會選取該列，並提供移除項目。</summary>

@@ -14,6 +14,7 @@ public partial class OnboardPanel : UserControl
         public override string ToString() => $"{Key}　→　{(Macro.Name.Length > 0 ? Macro.Name : "（未命名）")}（{Macro.EventCount} 個動作）";
     }
 
+    readonly TriggerMap map;
     OnboardService? service;
     MacroStore? store;
     Func<bool> lightsRunning = () => false;
@@ -24,6 +25,7 @@ public partial class OnboardPanel : UserControl
     public OnboardPanel()
     {
         InitializeComponent();
+        map = new TriggerMap(KeyMap, PickKey);
         TargetKeyBox.ItemsSource = MacroKey.All;
         TargetKeyBox.SelectedItem = MacroKey.All.Single(k => k.Name == "Pause");
     }
@@ -32,6 +34,16 @@ public partial class OnboardPanel : UserControl
     {
         (service, store, lightsRunning) = (onboard, macros, isLightRunning);
         LoadMacros();
+    }
+
+    void TargetKey_Changed(object sender, SelectionChangedEventArgs e) => RenderMap();
+    void RenderMap() => map.Render(state, TargetKeyBox.SelectedItem as MacroKey);
+
+    void PickKey(MacroKey key)
+    {
+        TargetKeyBox.SelectedItem = key;
+        // 清單同步到同一顆鍵；沒有巨集時取消選取，避免移除到別顆鍵的巨集
+        KeyList.SelectedItem = KeyList.Items.OfType<Row>().FirstOrDefault(r => r.Key == key);
     }
 
     void Macros_Opened(object? sender, EventArgs e) => LoadMacros();
@@ -49,6 +61,7 @@ public partial class OnboardPanel : UserControl
         state = next;
         KeyList.ItemsSource = MacroKey.All.Select(k => (Key: k, Macro: next.MacroOn(k))).Where(x => x.Macro is not null)
             .Select(x => new Row(x.Key, x.Macro!)).ToList();
+        RenderMap();
     }
 
     async Task Run(string working, Func<OnboardService, Task<OnboardState>> work, Func<OnboardState, string> done)
@@ -68,6 +81,7 @@ public partial class OnboardPanel : UserControl
         {
             state = null; // 狀態不確定時，必須重新讀取才能再寫入
             KeyList.ItemsSource = null;
+            RenderMap();
             Status.Text = "操作失敗：" + ex.Message;
         }
         finally { SetBusy(false); }

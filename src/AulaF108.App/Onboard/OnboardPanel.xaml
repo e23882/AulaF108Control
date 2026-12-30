@@ -10,7 +10,7 @@
     </Style>
   </UserControl.Resources>
   <Grid Margin="20,0">
-    <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="12"/><RowDefinition Height="1.15*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Grid.ColumnDefinitions><ColumnDefinition Width="3*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="2*"/></Grid.ColumnDefinitions>
 
     <Border Style="{StaticResource Card}">
@@ -38,7 +38,7 @@
             <StackPanel Grid.Column="2">
               <TextBlock Text="觸發按鍵" Style="{StaticResource Hint}"/>
               <ComboBox x:Name="TargetKeyBox" Height="34" Margin="0,6,0,0" HorizontalAlignment="Stretch" VerticalContentAlignment="Center"
-                        AutomationProperties.Name="觸發按鍵"/>
+                        AutomationProperties.Name="觸發按鍵" SelectionChanged="TargetKey_Changed"/>
             </StackPanel>
           </Grid>
           <Button x:Name="WriteButton" Content="寫入鍵盤" Style="{StaticResource ChipButton}" Margin="0,4,0,0" IsEnabled="False" Click="Write_Click"/>
@@ -50,8 +50,18 @@
       </ScrollViewer>
     </Border>
 
+    <Border Grid.Row="2" Grid.ColumnSpan="3" Style="{StaticResource Card}">
+      <DockPanel Margin="20,12,20,12">
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+          <TextBlock Text="觸發按鍵對照表" FontWeight="SemiBold" Margin="0,0,16,0"/>
+          <TextBlock Text="亮藍色已有巨集，深藍色可設定，灰色不開放。點按鍵可選為觸發按鍵（白框）。" Style="{StaticResource Hint}"/>
+        </DockPanel>
+        <Viewbox><Canvas x:Name="KeyMap" Background="Transparent"/></Viewbox>
+      </DockPanel>
+    </Border>
+
     <!-- 讀寫鍵盤時蓋住內容，也避免重複操作 -->
-    <Border x:Name="LoadingMask" Grid.ColumnSpan="3" CornerRadius="14" Background="#D90A1428" Visibility="Collapsed">
+    <Border x:Name="LoadingMask" Grid.RowSpan="3" Grid.ColumnSpan="3" CornerRadius="14" Background="#D90A1428" Visibility="Collapsed">
       <StackPanel Width="260" VerticalAlignment="Center">
         <TextBlock x:Name="LoadingText" Text="載入中…" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center"
                    AutomationProperties.LiveSetting="Polite"/>
@@ -59,7 +69,7 @@
       </StackPanel>
     </Border>
 
-    <DockPanel Grid.Row="1" Grid.ColumnSpan="3" MinHeight="62">
+    <DockPanel Grid.Row="3" Grid.ColumnSpan="3" MinHeight="62">
       <Label x:Name="StateBadge" Content="待命" Style="{StaticResource StatusBadge}"/>
       <Button x:Name="ReadButton" DockPanel.Dock="Right" Content="重新讀取" Style="{StaticResource PrimaryButton}" Click="Read_Click"/>
       <TextBlock x:Name="Status" Style="{StaticResource StatusLabel}"
