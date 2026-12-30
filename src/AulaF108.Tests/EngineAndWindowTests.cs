@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using AulaF108.Core;
 using AulaF108.Hardware;
 using AulaF108.Macros;
@@ -67,32 +68,93 @@ public class EngineAndWindowTests
     }
 
     [Fact]
-    public void Window_renders_without_touching_hardware()
+    public async Task Window_renders_without_touching_hardware()
     {
         Exception? error = null;
         var vendor = new FakeVendor();
+        var reads = 0;
+        var lights = new LightMemoryTests.FakeLights();
+        var lightBackup = Directory.CreateTempSubdirectory("aula-light-ui-").FullName;
+        var board = new OnboardTests.FakeBoard();
+        var pause = MacroKey.All.Single(k => k.Name == "Pause");
+        await new OnboardService(() => board, new FakeVendor(), lightBackup, 0)
+            .ApplyAsync(s => s.Assign(pause, OnboardMacro.From(SampleMacros().Load()[0]), 1));
+        using var gate = new SemaphoreSlim(0);
         var thread = new Thread(() =>
         {
             try
             {
+                // 不可 new App()，會排入真正的啟動流程；改用一般 Application 載入同一份主題
+#pragma warning disable WPF0001
+                var app = new Application { ThemeMode = ThemeMode.Dark };
+#pragma warning restore WPF0001
+                app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/AulaF108.App;component/Ui/Theme.xaml") });
                 var store = new ProfileStore(Path.Combine(Path.GetTempPath(), "aula-none-" + Guid.NewGuid()));
-                var window = new MainWindow(new LightEngine(() => throw new InvalidOperationException(), vendor), store, SampleMacros(),
-                    new OnboardService(() => throw new InvalidOperationException(), vendor, Path.GetTempPath()));
+                var window = new MainWindow(store, SampleMacros(),
+                    new OnboardService(() => { var visit = Interlocked.Increment(ref reads); gate.Wait(TimeSpan.FromSeconds(10)); return visit == 1 ? throw new IOException("測試") : board; }, new FakeVendor(), Path.GetTempPath(), 0), new LightMemory(() => lights, vendor, lightBackup, new ProfileStore(Path.Combine(lightBackup, "state")), 0));
+                SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+                var apply = (Button)window.FindName("ApplyButton");
+                var badge = (Label)window.FindName("StateBadge");
+                apply.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                PumpUntil(() => apply.IsEnabled);
+                Assert.Equal("已套用", badge.Content);
+                Assert.Equal((21, 0x66, 0xFF), (lights.Config[0x0A], lights.Colors[126], lights.Colors[252]));
+
+                // 模擬重新啟動：畫面先改掉，再從鍵盤載入
+                ((Slider)window.FindName("BrightnessSlider")).Value = 0.2;
+                var load = window.LoadFromKeyboardAsync();
+                Assert.Equal(Visibility.Visible, ((UIElement)window.FindName("LoadingMask")).Visibility);
+                PumpUntil(() => load.IsCompleted);
+                Assert.Equal(Visibility.Collapsed, ((UIElement)window.FindName("LoadingMask")).Visibility);
+                Assert.Equal(1, ((Slider)window.FindName("BrightnessSlider")).Value);
+                Assert.Equal(("已套用", "#0066FF"), (badge.Content, ((TextBox)window.FindName("HexBox")).Text));
                 ((ComboBox)window.FindName("EffectBox")).SelectedIndex = 2;
+                Assert.Equal("未套用", badge.Content);
+                Assert.StartsWith("有變更尚未套用", ((TextBlock)window.FindName("Status")).Text);
+
+                // 每種燈效都存進鍵盤，按鈕維持「套用」
+                foreach (var (effect, id) in new[] { (1, 2), (2, 11), (3, 3), (0, 21) })
+                {
+                    ((ComboBox)window.FindName("EffectBox")).SelectedIndex = effect;
+                    apply.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                    PumpUntil(() => apply.IsEnabled);
+                    Assert.Equal(("套用", "已套用", id), (apply.Content, badge.Content, (int)lights.Config[0x0A]));
+                }
                 var root = (FrameworkElement)window.Content;
                 window.Content = null;
                 System.Windows.Documents.TextElement.SetFontFamily(root, window.FontFamily);
                 System.Windows.Documents.TextElement.SetFontSize(root, window.FontSize);
-                root.Measure(new Size(1104, 601));
-                root.Arrange(new Rect(0, 0, 1104, 601));
+                root.Measure(new Size(1200, 760));
+                root.Arrange(new Rect(0, 0, 1200, 760));
                 root.UpdateLayout();
                 Capture(root, "window.png");
                 ((TabControl)window.FindName("Tabs")).SelectedIndex = 1;
                 root.UpdateLayout();
                 Capture(root, "macro.png");
-                ((TabControl)window.FindName("Tabs")).SelectedIndex = 2;
-                root.UpdateLayout();
-                Capture(root, "onboard.png");
+                SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+                var tabs = (TabControl)window.FindName("Tabs");
+                var panel = (OnboardPanel)window.FindName("OnboardTab");
+                var mask = (UIElement)panel.FindName("LoadingMask");
+                Assert.Equal(0, Volatile.Read(ref reads)); // 還沒進入分頁，不可讀取鍵盤
+                for (var visit = 1; visit <= 2; visit++)
+                {
+                    tabs.SelectedIndex = 2;
+                    Assert.Equal(Visibility.Visible, mask.Visibility);
+                    PumpUntil(() => Volatile.Read(ref reads) == visit);
+                    root.UpdateLayout();
+                    Capture(root, "loading.png");
+                    gate.Release();
+                    PumpUntil(() => !panel.Busy);
+                    Assert.StartsWith(visit == 1 ? "操作失敗" : "讀取完成", ((TextBlock)panel.FindName("Status")).Text);
+                    Assert.Equal(Visibility.Collapsed, mask.Visibility); // 讀取失敗也要移除遮罩
+                    ((ComboBox)panel.FindName("TargetKeyBox")).SelectedIndex = visit; // 分頁內的選取不可觸發讀取
+                    Assert.False(panel.Busy);
+                    root.UpdateLayout();
+                    Capture(root, "onboard.png");
+                    if (visit == 2) CheckRowMenu(panel);
+                    tabs.SelectedIndex = 1;
+                    Assert.False(panel.Busy);
+                }
                 ((MacroPanel)window.FindName("MacroTab")).Shutdown();
             }
             catch (Exception ex) { error = ex; }
@@ -101,7 +163,32 @@ public class EngineAndWindowTests
         thread.Start();
         thread.Join();
         Assert.Null(error);
-        Assert.Equal(0, vendor.Paused);
+        Assert.Equal((6, 6), (vendor.Paused, vendor.Resumed)); // 套用五次、載入一次
+    }
+
+    /// <summary>開啟巨集列的選單會選取該列，並提供移除項目。</summary>
+    static void CheckRowMenu(OnboardPanel panel)
+    {
+        var list = (ListBox)panel.FindName("KeyList");
+        var row = (ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex(0);
+        list.SelectedItem = null;
+        var menu = row.ContextMenu!;
+        menu.PlacementTarget = row;
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        Assert.Same(row.Content, list.SelectedItem);
+        Assert.Equal("移除並恢復原按鍵", Assert.IsType<MenuItem>(Assert.Single(menu.Items)).Header);
+        Assert.Null(list.ContextMenu); // 空白處沒有選單
+    }
+
+    static void PumpUntil(Func<bool> done)
+    {
+        var limit = DateTime.UtcNow.AddSeconds(5);
+        while (!done())
+        {
+            Assert.True(DateTime.UtcNow < limit, "等待逾時");
+            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Background);
+            Thread.Sleep(5);
+        }
     }
 
     static MacroStore SampleMacros()

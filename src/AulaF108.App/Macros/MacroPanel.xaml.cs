@@ -11,6 +11,14 @@ public partial class MacroPanel : UserControl
 {
     enum Capture { None, Hotkey, Steps }
 
+    /// <summary>動作清單的一列；ToString 供螢幕閱讀器朗讀。</summary>
+    sealed record StepRow(string Number, string Text)
+    {
+        public static StepRow Of(MacroStep step, int index) =>
+            new($"{index + 1}. ", $"{(step.Down ? "按下" : "放開")} {NativeInput.NameOf(step)}　等待 {step.DelayMs} 毫秒");
+        public override string ToString() => Number + Text;
+    }
+
     const string AnyLabel = "（所有程式）";
     readonly Stopwatch clock = Stopwatch.StartNew();
     MacroStore? store;
@@ -67,7 +75,7 @@ public partial class MacroPanel : UserControl
 
     void ShowSteps(IEnumerable<MacroStep> steps)
     {
-        StepList.ItemsSource = steps.Select((s, i) => $"{i + 1}. {(s.Down ? "按下" : "放開")} {NativeInput.NameOf(s)}　等待 {s.DelayMs} 毫秒").ToList();
+        StepList.ItemsSource = steps.Select(StepRow.Of).ToList();
         if (StepList.Items.Count > 0) StepList.ScrollIntoView(StepList.Items[^1]);
     }
 
@@ -148,6 +156,8 @@ public partial class MacroPanel : UserControl
         }
         catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception) { Status.Text = ex.Message; }
         EnableButton.Content = runner is null ? "啟用巨集" : "停用巨集";
+        StateBadge.Content = runner is null ? "未啟用" : "已啟用";
+        StateBadge.Tag = runner is null ? null : "Active";
     }
 
     void Field_Changed(object sender, TextChangedEventArgs e) { if (!loading) dirty = true; }

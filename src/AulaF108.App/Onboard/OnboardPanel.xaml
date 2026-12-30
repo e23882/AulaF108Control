@@ -1,35 +1,69 @@
 <UserControl x:Class="AulaF108.Onboard.OnboardPanel" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-  <Grid Margin="20">
-    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
-    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+  <UserControl.Resources>
+    <!-- 開啟時會選取該列，因此和「移除」按鈕共用同一個流程 -->
+    <ContextMenu x:Key="MacroRowMenu" Opened="RowMenu_Opened">
+      <MenuItem Header="移除並恢復原按鍵" Click="Remove_Click"/>
+    </ContextMenu>
+    <Style x:Key="MacroRow" TargetType="ListBoxItem" BasedOn="{StaticResource ListRow}">
+      <Setter Property="ContextMenu" Value="{StaticResource MacroRowMenu}"/>
+    </Style>
+  </UserControl.Resources>
+  <Grid Margin="20,0">
+    <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="3*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="2*"/></Grid.ColumnDefinitions>
 
-    <DockPanel Grid.ColumnSpan="2" Margin="0,0,0,14">
-      <Button x:Name="ReadButton" DockPanel.Dock="Right" Content="讀取鍵盤" Padding="18,8" Click="Read_Click"/>
-      <TextBlock x:Name="Status" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,16,0"
-                 Text="先按「讀取鍵盤」，查看鍵盤裡已存的巨集。讀寫時會短暫暫停原廠程式。"/>
+    <Border Style="{StaticResource Card}">
+      <DockPanel>
+        <TextBlock DockPanel.Dock="Top" Text="鍵盤裡的巨集" Style="{StaticResource CardTitle}"/>
+        <WrapPanel DockPanel.Dock="Bottom" Margin="16,8,8,8">
+          <Button x:Name="RemoveButton" Content="移除並恢復原按鍵" Style="{StaticResource ChipButton}" IsEnabled="False" Click="Remove_Click"/>
+          <Button x:Name="RestoreButton" Content="從備份還原…" Style="{StaticResource ChipButton}" Click="Restore_Click"/>
+        </WrapPanel>
+        <ListBox x:Name="KeyList" Style="{StaticResource PlainList}" ItemContainerStyle="{StaticResource MacroRow}" AutomationProperties.Name="鍵盤裡的巨集"/>
+      </DockPanel>
+    </Border>
+
+    <Border Grid.Column="2" Style="{StaticResource Card}">
+      <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="20,14,20,16">
+          <TextBlock Text="寫入新巨集" FontWeight="SemiBold" Margin="0,0,0,14"/>
+          <Grid Margin="0,0,0,8">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="3*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="2*"/></Grid.ColumnDefinitions>
+            <StackPanel>
+              <TextBlock Text="已儲存的巨集" Style="{StaticResource Hint}"/>
+              <ComboBox x:Name="MacroBox" Height="34" Margin="0,6,0,0" HorizontalAlignment="Stretch" VerticalContentAlignment="Center"
+                        AutomationProperties.Name="要寫入的巨集" DropDownOpened="Macros_Opened"/>
+            </StackPanel>
+            <StackPanel Grid.Column="2">
+              <TextBlock Text="觸發按鍵" Style="{StaticResource Hint}"/>
+              <ComboBox x:Name="TargetKeyBox" Height="34" Margin="0,6,0,0" HorizontalAlignment="Stretch" VerticalContentAlignment="Center"
+                        AutomationProperties.Name="觸發按鍵"/>
+            </StackPanel>
+          </Grid>
+          <Button x:Name="WriteButton" Content="寫入鍵盤" Style="{StaticResource ChipButton}" Margin="0,4,0,0" IsEnabled="False" Click="Write_Click"/>
+          <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,0"
+                     Text="存進鍵盤後，不論目前是哪個視窗，按下就會執行，也不會因切換視窗而停止。請勿存入密碼，也請避免在下單軟體誤觸。"/>
+          <TextBlock Style="{StaticResource Hint}" Margin="0,8,0,0"
+                     Text="寫入期間請勿拔除鍵盤。每次寫入前都會自動備份，寫完會讀回比對。"/>
+        </StackPanel>
+      </ScrollViewer>
+    </Border>
+
+    <!-- 讀寫鍵盤時蓋住內容，也避免重複操作 -->
+    <Border x:Name="LoadingMask" Grid.ColumnSpan="3" CornerRadius="14" Background="#D90A1428" Visibility="Collapsed">
+      <StackPanel Width="260" VerticalAlignment="Center">
+        <TextBlock x:Name="LoadingText" Text="載入中…" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center"
+                   AutomationProperties.LiveSetting="Polite"/>
+        <ProgressBar x:Name="LoadingBar" Margin="0,14,0,0"/>
+      </StackPanel>
+    </Border>
+
+    <DockPanel Grid.Row="1" Grid.ColumnSpan="3" MinHeight="62">
+      <Label x:Name="StateBadge" Content="待命" Style="{StaticResource StatusBadge}"/>
+      <Button x:Name="ReadButton" DockPanel.Dock="Right" Content="重新讀取" Style="{StaticResource PrimaryButton}" Click="Read_Click"/>
+      <TextBlock x:Name="Status" Style="{StaticResource StatusLabel}"
+                 Text="進入此分頁會自動讀取鍵盤，讀寫時會短暫暫停原廠程式。"/>
     </DockPanel>
-
-    <DockPanel Grid.Row="1" Margin="0,0,24,0">
-      <TextBlock DockPanel.Dock="Top" Text="鍵盤裡的巨集" FontWeight="Bold" Margin="0,0,0,8"/>
-      <WrapPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
-        <Button x:Name="RemoveButton" Content="移除並恢復原按鍵" Height="32" Padding="12,0" IsEnabled="False" Click="Remove_Click"/>
-        <Button x:Name="RestoreButton" Content="從備份還原…" Height="32" Padding="12,0" Margin="8,0,0,0" Click="Restore_Click"/>
-      </WrapPanel>
-      <ListBox x:Name="KeyList" AutomationProperties.Name="鍵盤裡的巨集"/>
-    </DockPanel>
-
-    <StackPanel Grid.Row="1" Grid.Column="1">
-      <TextBlock Text="寫入新巨集" FontWeight="Bold" Margin="0,0,0,8"/>
-      <TextBlock Text="巨集（在「巨集」分頁錄製並儲存）"/>
-      <ComboBox x:Name="MacroBox" Height="32" Margin="0,4,0,12" VerticalContentAlignment="Center" DropDownOpened="Macros_Opened"/>
-      <TextBlock Text="觸發按鍵"/>
-      <ComboBox x:Name="TargetKeyBox" Height="32" Margin="0,4,0,12" VerticalContentAlignment="Center"/>
-      <Button x:Name="WriteButton" Content="寫入鍵盤" Height="36" IsEnabled="False" Click="Write_Click"/>
-      <TextBlock TextWrapping="Wrap" Margin="0,16,0,0" Foreground="#4B5563"
-                 Text="存進鍵盤後，不論目前是哪個視窗，按下就會執行，也不會因切換視窗而停止。請勿存入密碼，也請避免在下單軟體誤觸。"/>
-      <TextBlock TextWrapping="Wrap" Margin="0,8,0,0" Foreground="#4B5563"
-                 Text="寫入期間請勿拔除鍵盤。每次寫入前都會自動備份，寫完會讀回比對。"/>
-    </StackPanel>
   </Grid>
 </UserControl>

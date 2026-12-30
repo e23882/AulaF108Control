@@ -23,7 +23,7 @@ public sealed class OnboardTests : IDisposable
         public void Resume() => Resumed++;
     }
 
-    sealed class FakeBoard : IConfigTransport
+    internal sealed class FakeBoard : IConfigTransport
     {
         public readonly byte[][] Layers = [NewLayer(), NewLayer()];
         public readonly byte[] Area = new byte[4096];

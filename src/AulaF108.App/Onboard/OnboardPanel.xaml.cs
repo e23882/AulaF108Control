@@ -54,8 +54,9 @@ public partial class OnboardPanel : UserControl
     async Task Run(string working, Func<OnboardService, Task<OnboardState>> work, Func<OnboardState, string> done)
     {
         if (service is null || Busy) return;
-        if (lightsRunning()) { Status.Text = "請先到「燈光」分頁停止控制，再讀寫鍵盤。"; return; }
+        if (lightsRunning()) { Status.Text = "正在讀寫鍵盤的燈光，請稍後再按「重新讀取」。"; return; }
         SetBusy(true);
+        LoadingText.Text = working;
         Status.Text = working;
         try
         {
@@ -75,6 +76,10 @@ public partial class OnboardPanel : UserControl
     void SetBusy(bool busy)
     {
         Busy = busy;
+        LoadingMask.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        LoadingBar.IsIndeterminate = busy; // 隱藏時不持續播放動畫
+        StateBadge.Content = busy ? "讀寫中" : "待命";
+        StateBadge.Tag = busy ? "Busy" : null;
         ReadButton.IsEnabled = RestoreButton.IsEnabled = !busy;
         WriteButton.IsEnabled = RemoveButton.IsEnabled = !busy && state is not null;
     }
@@ -82,7 +87,10 @@ public partial class OnboardPanel : UserControl
     static bool Confirm(string text) =>
         MessageBox.Show(text, "AULA F108", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
 
-    async void Read_Click(object sender, RoutedEventArgs e) => await Run("正在讀取…", s => s.ReadAsync(),
+    async void Read_Click(object sender, RoutedEventArgs e) => await ReadAsync();
+
+    /// <summary>讀取鍵盤並更新清單。每次進入分頁時呼叫；讀寫進行中會略過。</summary>
+    public Task ReadAsync() => Run("載入中…", s => s.ReadAsync(),
         s => s.Macros.IsEmpty ? "讀取完成，鍵盤裡沒有巨集。" : $"讀取完成，鍵盤裡有 {s.Macros.Count} 個巨集。");
 
     async void Write_Click(object sender, RoutedEventArgs e)
@@ -95,6 +103,12 @@ public partial class OnboardPanel : UserControl
         if (!Confirm($"要把「{macro.Name}」寫入鍵盤的 {key} 鍵嗎？\n" + (old is null ? $"{key} 原本的功能會被取代。" : $"{key} 現有的巨集「{old.Name}」會被取代。")
             + "\n寫入期間請勿拔除鍵盤。")) return;
         await Run("正在備份並寫入，請勿拔除鍵盤…", s => s.ApplyAsync(x => x.Assign(key, encoded, macro.Repeat)), _ => $"已寫入 {key} 鍵，讀回比對相符。");
+    }
+
+    // 確保移除的是開啟選單的那一列
+    void RowMenu_Opened(object sender, RoutedEventArgs e)
+    {
+        if (sender is ContextMenu { PlacementTarget: ListBoxItem row }) KeyList.SelectedItem = row.Content;
     }
 
     async void Remove_Click(object sender, RoutedEventArgs e)
