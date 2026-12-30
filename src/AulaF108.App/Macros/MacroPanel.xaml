@@ -64,12 +64,18 @@
           <TextBlock Text="只要存進鍵盤時，快捷鍵和適用程式可留空。內容為明文，請勿錄製密碼。" Style="{StaticResource Hint}" Margin="0,0,12,8"/>
         </DockPanel>
         <ListBox x:Name="StepList" Style="{StaticResource PlainList}" FontFamily="{StaticResource StepFont}" FontSize="16" SelectionMode="Extended"
-                 InputMethod.IsInputMethodEnabled="False" AutomationProperties.Name="巨集動作">
+                 MouseDoubleClick="Steps_DoubleClick" InputMethod.IsInputMethodEnabled="False" AutomationProperties.Name="巨集動作">
           <ListBox.ItemTemplate>
             <DataTemplate>
-              <StackPanel Orientation="Horizontal">
+              <StackPanel Orientation="Horizontal" Background="Transparent" ToolTip="按兩下可編輯等待時間">
                 <TextBlock Text="{Binding Number, Mode=OneTime}" Margin="0,0,20,0"/>
                 <TextBlock Text="{Binding Text, Mode=OneTime}"/>
+                <TextBlock Text="{Binding Delay, Mode=OneTime}"/>
+                <Border Visibility="Collapsed" BorderThickness="0,0,0,2" BorderBrush="{DynamicResource AccentFillColorDefaultBrush}">
+                  <TextBox Style="{StaticResource BareTextBox}" Width="60" MaxLength="5" AutomationProperties.Name="等待毫秒數"
+                           TextChanged="StepDelay_Changed" PreviewKeyDown="StepDelay_KeyDown" LostFocus="StepDelay_LostFocus"/>
+                </Border>
+                <TextBlock Text=" 毫秒"/>
               </StackPanel>
             </DataTemplate>
           </ListBox.ItemTemplate>

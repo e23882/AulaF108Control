@@ -1,9 +1,12 @@
 using System.Collections.Immutable;
+using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
 
 namespace AulaF108.Macros;
 
@@ -12,12 +15,15 @@ public partial class MacroPanel : UserControl
     enum Capture { None, Hotkey, Steps }
 
     /// <summary>動作清單的一列；ToString 供螢幕閱讀器朗讀。</summary>
-    sealed record StepRow(string Number, string Text)
+    sealed record StepRow(string Number, string Text, int Delay)
     {
         public static StepRow Of(MacroStep step, int index) =>
-            new($"{index + 1}. ", $"{(step.Down ? "按下" : "放開")} {NativeInput.NameOf(step)}　等待 {step.DelayMs} 毫秒");
-        public override string ToString() => Number + Text;
+            new($"{index + 1}. ", $"{(step.Down ? "按下" : "放開")} {NativeInput.NameOf(step)}　等待 ", step.DelayMs);
+        public override string ToString() => $"{Number}{Text}{Delay} 毫秒";
     }
+
+    /// <summary>正在編輯等待時間的那一列；LastText 是最後一次合法的輸入。</summary>
+    sealed record DelayEdit(int Index, TextBox Box, UIElement Frame, UIElement Label, string LastText);
 
     const string AnyLabel = "（所有程式）";
     readonly Stopwatch clock = Stopwatch.StartNew();
@@ -27,6 +33,8 @@ public partial class MacroPanel : UserControl
     Macro draft = Macro.Create();
     Recording recording = Recording.Start(0);
     Capture capture;
+    ObservableCollection<StepRow> rows = [];
+    DelayEdit? edit;
     bool loading, dirty;
 
     public MacroPanel()
@@ -75,7 +83,9 @@ public partial class MacroPanel : UserControl
 
     void ShowSteps(IEnumerable<MacroStep> steps)
     {
-        StepList.ItemsSource = steps.Select(StepRow.Of).ToList();
+        edit = null;
+        rows = new(steps.Select(StepRow.Of));
+        StepList.ItemsSource = rows;
         if (StepList.Items.Count > 0) StepList.ScrollIntoView(StepList.Items[^1]);
     }
 
@@ -242,6 +252,91 @@ public partial class MacroPanel : UserControl
 
     HashSet<int> SelectedSteps() => [.. Enumerable.Range(0, StepList.Items.Count)
         .Where(i => StepList.SelectedItems.Contains(StepList.Items[i]))];
+
+    void Steps_DoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left || e.OriginalSource is not DependencyObject source
+            || ItemsControl.ContainerFromElement(StepList, source) is not { } row) return;
+        BeginDelayEdit(StepList.ItemContainerGenerator.IndexFromContainer(row));
+        e.Handled = true;
+    }
+
+    internal void BeginDelayEdit(int index)
+    {
+        // 錄製中的清單還不是 draft 的內容，不可編輯
+        if (capture != Capture.None || edit?.Index == index) return;
+        EndDelayEdit(save: true);
+        if (StepList.ItemContainerGenerator.ContainerFromIndex(index) is not { } row || FindEditor(row) is not { } box) return;
+        var frame = (Border)box.Parent;
+        var panel = (Panel)frame.Parent;
+        var text = draft.Steps[index].DelayMs.ToString();
+        edit = new DelayEdit(index, box, frame, panel.Children[panel.Children.IndexOf(frame) - 1], text);
+        edit.Label.Visibility = Visibility.Collapsed;
+        box.Text = text;
+        frame.Visibility = Visibility.Visible;
+        box.UpdateLayout();
+        box.Focus();
+        box.SelectAll();
+    }
+
+    /// <summary>結束編輯；內容無效時保留原本的時間。</summary>
+    internal void EndDelayEdit(bool save)
+    {
+        if (edit is not { } ending) return;
+        edit = null; // 先清除，收起輸入框時會再觸發 LostFocus
+        ending.Frame.Visibility = Visibility.Collapsed;
+        ending.Label.Visibility = Visibility.Visible;
+        if (!save) return;
+        if (!int.TryParse(ending.Box.Text, out var delay) || delay is < 0 or > MacroRules.MaxDelayMs)
+        {
+            Status.Text = $"等待時間須為 0 到 {MacroRules.MaxDelayMs} 的整數（毫秒），已保留原本的設定。";
+            return;
+        }
+        var step = draft.Steps[ending.Index];
+        if (step.DelayMs == delay) return;
+        var changed = step with { DelayMs = delay };
+        draft = draft with { Steps = draft.Steps.SetItem(ending.Index, changed) };
+        dirty = true;
+        // 只換這一列，保留捲動位置與其他列的選取
+        var selected = StepList.SelectedItems.Contains(rows[ending.Index]);
+        rows[ending.Index] = StepRow.Of(changed, ending.Index);
+        if (selected) StepList.SelectedItems.Add(rows[ending.Index]);
+        Status.Text = $"第 {ending.Index + 1} 個動作的等待時間已改為 {delay} 毫秒，記得儲存。";
+    }
+
+    void StepDelay_Changed(object sender, TextChangedEventArgs e)
+    {
+        if (edit is not { } current || sender != current.Box) return;
+        // 打字、空白鍵、貼上與拖放都會經過這裡；含有非數字就還原
+        if (current.Box.Text.All(char.IsAsciiDigit)) { edit = current with { LastText = current.Box.Text }; return; }
+        var caret = current.Box.CaretIndex;
+        current.Box.Text = current.LastText;
+        current.Box.CaretIndex = Math.Clamp(caret - 1, 0, current.LastText.Length);
+    }
+
+    void StepDelay_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (edit is not { } current || e.Key is not (Key.Enter or Key.Escape)) return;
+        e.Handled = true;
+        EndDelayEdit(save: e.Key == Key.Enter);
+        StepList.UpdateLayout();
+        (StepList.ItemContainerGenerator.ContainerFromIndex(current.Index) as UIElement)?.Focus();
+    }
+
+    void StepDelay_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (sender == edit?.Box) EndDelayEdit(save: true);
+    }
+
+    static TextBox? FindEditor(DependencyObject parent)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if ((child as TextBox ?? FindEditor(child)) is { } found) return found;
+        }
+        return null;
+    }
 
     void RemoveSteps_Click(object sender, RoutedEventArgs e)
     {

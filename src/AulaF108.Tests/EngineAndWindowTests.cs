@@ -131,6 +131,7 @@ public class EngineAndWindowTests
                 ((TabControl)window.FindName("Tabs")).SelectedIndex = 1;
                 root.UpdateLayout();
                 Capture(root, "macro.png");
+                CheckDelayEditing((MacroPanel)window.FindName("MacroTab"), root);
                 SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
                 var tabs = (TabControl)window.FindName("Tabs");
                 var panel = (OnboardPanel)window.FindName("OnboardTab");
@@ -179,6 +180,55 @@ public class EngineAndWindowTests
         Assert.Equal("移除並恢復原按鍵", Assert.IsType<MenuItem>(Assert.Single(menu.Items)).Header);
         Assert.Null(list.ContextMenu); // 空白處沒有選單
     }
+
+    static void CheckDelayEditing(MacroPanel panel, FrameworkElement root)
+    {
+        var list = (ListBox)panel.FindName("StepList");
+        string Row(int i) => list.Items[i].ToString()!;
+        TextBox Editor(int i) => Descendants(list.ItemContainerGenerator.ContainerFromIndex(i)).OfType<TextBox>().Single();
+        Visibility Shown(int i) => ((UIElement)Editor(i).Parent).Visibility;
+        TextBox Begin(int i) { panel.BeginDelayEdit(i); root.UpdateLayout(); return Editor(i); }
+
+        // 從列內文字送出滑鼠事件，走 WPF 真正的按兩下路徑（ClickCount 沒有公開的 setter）
+        void Press(int clicks)
+        {
+            var args = new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left)
+                { RoutedEvent = System.Windows.Input.Mouse.MouseDownEvent };
+            typeof(System.Windows.Input.MouseButtonEventArgs).GetProperty("ClickCount")!.SetValue(args, clicks);
+            Descendants(list.ItemContainerGenerator.ContainerFromIndex(1)).OfType<TextBlock>().First().RaiseEvent(args);
+        }
+        Press(1);
+        Assert.Equal(Visibility.Collapsed, Shown(1));
+        Press(2);
+        Assert.Equal(Visibility.Visible, Shown(1));
+
+        var box = Begin(1);
+        Assert.Equal((Visibility.Visible, "50"), (Shown(1), box.Text));
+        Capture(root, "macro-edit.png");
+        foreach (var bad in new[] { "5a", "1.5", "-3", "5 0", "５" })
+        {
+            box.Text = bad;
+            Assert.Equal("50", box.Text);
+        }
+        box.Text = "120";
+        panel.EndDelayEdit(save: true);
+        root.UpdateLayout();
+        Assert.EndsWith("等待 120 毫秒", Row(1));
+        Assert.EndsWith("等待 0 毫秒", Row(0));
+
+        foreach (var (text, save) in new[] { ("300", false), ("", true), ("10001", true) })
+        {
+            Begin(1).Text = text;
+            panel.EndDelayEdit(save);
+            root.UpdateLayout();
+            Assert.EndsWith("等待 120 毫秒", Row(1));
+            Assert.Equal(Visibility.Collapsed, Shown(1));
+        }
+    }
+
+    static IEnumerable<DependencyObject> Descendants(DependencyObject parent) =>
+        Enumerable.Range(0, VisualTreeHelper.GetChildrenCount(parent)).Select(i => VisualTreeHelper.GetChild(parent, i))
+            .SelectMany(child => Descendants(child).Prepend(child));
 
     static void PumpUntil(Func<bool> done)
     {
