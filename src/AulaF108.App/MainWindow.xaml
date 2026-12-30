@@ -1,0 +1,53 @@
+<Window x:Class="AulaF108.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:m="clr-namespace:AulaF108.Macros"
+        xmlns:o="clr-namespace:AulaF108.Onboard"
+        Title="AULA F108 控制工具" Width="1120" Height="640" MinWidth="900" MinHeight="520"
+        WindowStartupLocation="CenterScreen" FontFamily="Microsoft JhengHei UI" FontSize="14">
+  <Grid x:Name="Root" Background="#F3F4F6">
+    <TabControl x:Name="Tabs" Background="#F3F4F6" BorderThickness="0">
+    <TabItem Header="燈光" Padding="18,6">
+    <Grid Margin="20">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+      </Grid.RowDefinitions>
+
+      <DockPanel Margin="0,0,0,14">
+        <Button x:Name="PowerButton" DockPanel.Dock="Right" Content="開始控制鍵盤" Padding="18,8" Click="Power_Click"/>
+        <TextBlock x:Name="Status" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,16,0"
+                   Text="預覽中，鍵盤燈光尚未改變。按「開始控制鍵盤」會暫停原廠程式，停止後自動恢復。"/>
+      </DockPanel>
+
+      <Border Grid.Row="1" Background="#1F2329" CornerRadius="10" Padding="16">
+        <Viewbox><Canvas x:Name="Board" Background="Transparent"/></Viewbox>
+      </Border>
+
+      <WrapPanel Grid.Row="2" Margin="0,14,0,0">
+        <TextBlock Text="顏色" VerticalAlignment="Center" Margin="0,0,8,0"/>
+        <StackPanel x:Name="Swatches" Orientation="Horizontal"/>
+        <Border x:Name="CurrentColor" Width="32" Height="32" CornerRadius="4" BorderBrush="#6B7280" BorderThickness="1" Margin="8,0"/>
+        <TextBox x:Name="HexBox" Width="90" VerticalContentAlignment="Center" Height="32" MaxLength="7"
+                 AutomationProperties.Name="顏色代碼" TextChanged="Hex_Changed"/>
+        <Button Content="整把鍵盤套用" Padding="12,0" Height="32" Margin="12,0,0,0" Click="Fill_Click"/>
+        <TextBlock Text="點按鍵上色，按住可連續塗。選黑色可關燈。" VerticalAlignment="Center" Margin="14,0,0,0" Foreground="#4B5563"/>
+      </WrapPanel>
+
+      <WrapPanel Grid.Row="3" Margin="0,12,0,0">
+        <TextBlock Text="燈效" VerticalAlignment="Center" Margin="0,0,8,0"/>
+        <ComboBox x:Name="EffectBox" Width="120" Height="32" VerticalContentAlignment="Center" SelectionChanged="Settings_Changed"/>
+        <TextBlock Text="亮度" VerticalAlignment="Center" Margin="16,0,8,0"/>
+        <Slider x:Name="BrightnessSlider" Width="120" Maximum="1" VerticalAlignment="Center" ValueChanged="Slider_Changed"/>
+        <TextBlock Text="速度" VerticalAlignment="Center" Margin="16,0,8,0"/>
+        <Slider x:Name="SpeedSlider" Width="120" Maximum="1" VerticalAlignment="Center" ValueChanged="Slider_Changed"/>
+        <TextBlock Text="設定檔" VerticalAlignment="Center" Margin="16,0,8,0"/>
+        <ComboBox x:Name="ProfileBox" Width="160" Height="32" IsEditable="True" VerticalContentAlignment="Center"/>
+        <Button Content="載入" Padding="12,0" Height="32" Margin="8,0,0,0" Click="Load_Click"/>
+        <Button Content="儲存" Padding="12,0" Height="32" Margin="8,0,0,0" Click="Save_Click"/>
+      </WrapPanel>
+    </Grid>
+    </TabItem>
+    <TabItem Header="巨集" Padding="18,6"><m:MacroPanel x:Name="MacroTab"/></TabItem>
+    <TabItem Header="鍵盤巨集" Padding="18,6"><o:OnboardPanel x:Name="OnboardTab"/></TabItem>
+    </TabControl>
+  </Grid>
+</Window>

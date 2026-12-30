@@ -1,0 +1,15 @@
+# 鍵盤備份含巨集明文，可能有密碼，絕對不可提交
+/backup/
+macro.bin
+keys-layer*.bin
+led.bin
+model.bin
+macros.json*
+
+# 建置產物
+/app/
+bin/
+obj/
+TestResults/
+.vs/
+*.user
