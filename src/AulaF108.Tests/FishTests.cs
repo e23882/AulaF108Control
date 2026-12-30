@@ -203,4 +203,79 @@ public class FishTests
             Assert.Equal(0, levels[15]); // 1.5 秒後完全融回水面
         }
     }
+
+    [Fact]
+    public void Head_lights_up_gradually_in_half_a_second()
+    {
+        var before = FishScene.Of(new Fish(new(5, 2), Right, Down)); // 頭往前進入 O，P 成為前方的光暈
+        var after = before.MoveTo(before.Fish.Swim(), 1000, FishScene.RiseMs);
+        var color = new Rgb(200, 0, 0);
+        int[] Reds(KeySpot key) => [.. Enumerable.Range(0, 11).Select(i => (int)(after with { NowMs = 1000 + i * 50 }).ColorOf(key, color, Rgb.Black).R)];
+        var head = KeyLayout.Keys.Single(k => after.Fish.HeadAt(k));
+        var front = KeyLayout.Keys.Single(k => k.Y == head.Y && k.X == head.X + 1);
+
+        foreach (var (key, from, to) in new[] { (head, 60, 200), (front, 0, 60) })
+        {
+            var reds = Reds(key);
+            Assert.Equal((from, to), (reds[0], reds[^1]));
+            Assert.Equal(reds.Order(), reds); // 只會變亮
+            Assert.InRange(reds[5], (from + to) / 2 - 2, (from + to) / 2 + 2);
+            Assert.True(reds.Zip(reds.Skip(1), (a, b) => b - a).Max() < (to - from) * 0.2); // 沒有突然點亮
+        }
+    }
+
+    [Fact]
+    public void Colors_never_jump_while_swimming()
+    {
+        var light = Lighting.Default with { Effect = Effect.Fish, BurstColor = new(200, 0, 0) };
+        var tank = new FishTank(new Random(11));
+        var previous = KeyLayout.Keys.ToDictionary(k => k.Id, _ => -1);
+        for (var now = 0; now < 120_000; now += 10)
+        {
+            var scene = tank.SceneAt(now, 0.5);
+            foreach (var key in KeyLayout.Keys)
+            {
+                var red = (int)light.ColorAt(key, now / 1000.0, null, scene).R;
+                if (previous[key.Id] >= 0) Assert.InRange(Math.Abs(red - previous[key.Id]), 0, 20); // 10 毫秒內的變化
+                previous[key.Id] = red;
+            }
+        }
+    }
+
+    [Fact]
+    public void Fleeing_leaves_no_trail()
+    {
+        var before = FishScene.Of(new Fish(new(5, 2), Right, Down));
+        var next = before.Fish.Swim();
+        var fleeing = before.MoveTo(next, 1000, 140, cutTail: true);
+        Assert.Equal(next.Body.Concat(next.Glow).ToHashSet(), fleeing.Lights.Keys.ToHashSet()); // 離開的格子立刻恢復成水面
+        Assert.Equal(Fish.GlowLevel, fleeing.Lights[before.Fish.Tail].LevelAt(1000), 6); // 尾巴立刻降為光暈
+        Assert.True(before.MoveTo(next, 1000, 500).Lights.Count > fleeing.Lights.Count); // 平常仍有拖尾
+
+        var tank = new FishTank(new Random(2));
+        var (now, fish) = (0.0, tank.At(0, 0.5));
+        while (!KeyLayout.Keys.Any(fish.Covers)) fish = tank.At(now += 10, 0.5);
+        tank.Startle(KeyLayout.Keys.First(fish.Covers), now);
+        now += 2000; // 按下前留下的光暈已經消失
+        for (; tank.Fleeing; now += 5)
+        {
+            var scene = tank.SceneAt(now, 0.5);
+            if (!tank.Fleeing) break;
+            Assert.Equal(scene.Fish.Body.Concat(scene.Fish.Glow).ToHashSet(), scene.Lights.Where(l => !l.Value.IsDark(now)).Select(l => l.Key).ToHashSet());
+        }
+    }
+
+    [Fact]
+    public void Fish_stays_visible_while_fleeing()
+    {
+        var tank = new FishTank(new Random(2));
+        var (now, fish) = (0.0, tank.At(0, 0.5));
+        while (!KeyLayout.Keys.Any(fish.Covers)) fish = tank.At(now += 10, 0.5);
+        tank.Startle(KeyLayout.Keys.First(fish.Covers), now);
+        while (tank.Fleeing)
+        {
+            var scene = tank.SceneAt(now += 5, 0.5);
+            Assert.True(scene.Fish.Body.Max(c => scene.Lights[c].LevelAt(now)) > 0.7);
+        }
+    }
 }

@@ -7,6 +7,7 @@ namespace AulaF108.Hardware;
 public sealed class LightEngine(Func<IKeyboard> open, IVendorDriver vendor, PressLog? presses = null)
 {
     static readonly TimeSpan AnimatedInterval = TimeSpan.FromMilliseconds(66);
+    static readonly TimeSpan FishInterval = TimeSpan.FromMilliseconds(33); // 漸亮只有半秒，更新要夠密才平滑
     static readonly TimeSpan StaticInterval = TimeSpan.FromMilliseconds(250);
     readonly PressLog log = presses ?? new();
     readonly SemaphoreSlim gate = new(1, 1);
@@ -85,7 +86,7 @@ public sealed class LightEngine(Func<IKeyboard> open, IVendorDriver vendor, Pres
         Effect.Static => StaticInterval,
         Effect.Burst => Until(Burst.NextChangeMs(log.NowMs, presses)),
         Effect.Explosion => Until(Explosion.NextChangeMs(log.NowMs, holds)),
-        Effect.Fish => TimeSpan.FromMilliseconds(Math.Clamp(Math.Ceiling(log.Fish.WaitMs(log.NowMs)), 1, AnimatedInterval.TotalMilliseconds)),
+        Effect.Fish => TimeSpan.FromMilliseconds(Math.Clamp(Math.Ceiling(log.Fish.WaitMs(log.NowMs)), 1, FishInterval.TotalMilliseconds)),
         _ => AnimatedInterval,
     };
 
