@@ -181,12 +181,15 @@ public class EngineAndWindowTests
                     tabs.SelectedIndex = 2;
                     Assert.Equal(Visibility.Visible, mask.Visibility);
                     PumpUntil(() => Volatile.Read(ref reads) == visit);
+                    var state = (Label)panel.FindName("StateBadge");
+                    Assert.Equal(("讀取中", "Busy"), (state.Content, state.Tag));
                     root.UpdateLayout();
                     Capture(root, "loading.png");
                     gate.Release();
                     PumpUntil(() => !panel.Busy);
                     Assert.StartsWith(visit == 1 ? "操作失敗" : "讀取完成", ((TextBlock)panel.FindName("Status")).Text);
                     Assert.Equal(Visibility.Collapsed, mask.Visibility); // 讀取失敗也要移除遮罩
+                    Assert.Equal(visit == 1 ? "待命/" : "讀取完成/Active", $"{state.Content}/{state.Tag}");
                     CheckKeyMap(panel, assigned: visit == 2);
                     ((ComboBox)panel.FindName("TargetKeyBox")).SelectedIndex = visit; // 分頁內的選取不可觸發讀取
                     Assert.False(panel.Busy);

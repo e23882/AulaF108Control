@@ -266,7 +266,7 @@ public partial class MainWindow : Window
     void ShowState()
     {
         StateBadge.Content = player.Playing ? "播放中" : applied ? "已套用" : "未套用";
-        StateBadge.Tag = applied || player.Playing ? "Active" : null;
+        StateBadge.Tag = applied || player.Playing ? "Active" : "Pending";
     }
 
     void RefreshProfiles() => ProfileBox.ItemsSource = profiles.Names();

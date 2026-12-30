@@ -329,7 +329,11 @@
         </Setter>
         <Style.Triggers>
             <Trigger Property="Tag" Value="Active"><Setter Property="Background" Value="#1B7A50" /></Trigger>
-            <Trigger Property="Tag" Value="Busy"><Setter Property="Background" Value="#B45F12" /></Trigger>
+            <Trigger Property="Tag" Value="Pending"><Setter Property="Background" Value="#B45F12" /></Trigger>
+            <Trigger Property="Tag" Value="Busy">
+                <Setter Property="Background" Value="#8CCBF5" />
+                <Setter Property="Foreground" Value="#0A1428" />
+            </Trigger>
         </Style.Triggers>
     </Style>
     <Style x:Key="StatusLabel" TargetType="TextBlock">

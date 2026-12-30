@@ -74,7 +74,7 @@
             </Border>
 
             <DockPanel Grid.Row="2" MinHeight="62">
-              <Label x:Name="StateBadge" Content="未套用" Style="{StaticResource StatusBadge}"/>
+              <Label x:Name="StateBadge" Content="未套用" Tag="Pending" Style="{StaticResource StatusBadge}"/>
               <Button x:Name="ApplyButton" DockPanel.Dock="Right" Content="套用" Style="{StaticResource PrimaryButton}" Click="Apply_Click"/>
               <TextBlock x:Name="Status" Style="{StaticResource StatusLabel}"
                          Text="預覽中，按「套用」才會改變鍵盤。燈光會存進鍵盤，關閉程式後仍會維持；寫入前會自動備份。"/>
