@@ -2,12 +2,14 @@ using System.Collections.Immutable;
 
 namespace AulaF108.Core;
 
-public enum Effect { Static, Breathing, RainbowWave, ColorCycle, Burst, Fish }
+public enum Effect { Static, Breathing, RainbowWave, ColorCycle, Burst, Fish, Explosion }
 
 public static class EffectKind
 {
-    /// <summary>鍵盤內建燈效做不到，須由本程式即時播放的燈效；不寫入鍵盤，只使用一種顏色。</summary>
-    public static bool IsLive(this Effect effect) => effect is Effect.Burst or Effect.Fish;
+    /// <summary>鍵盤內建燈效做不到，須由本程式即時播放的燈效；不寫入鍵盤。</summary>
+    public static bool IsLive(this Effect effect) => effect is Effect.Burst or Effect.Fish or Effect.Explosion;
+    /// <summary>使用畫面上選的那一種顏色，不使用每顆鍵塗的顏色。</summary>
+    public static bool UsesOneColor(this Effect effect) => effect is Effect.Burst or Effect.Fish;
 }
 
 public sealed record Lighting(Effect Effect, double Brightness, double Speed, ImmutableDictionary<int, Rgb> Colors)
@@ -22,8 +24,8 @@ public sealed record Lighting(Effect Effect, double Brightness, double Speed, Im
 
     public Rgb ColorOf(KeySpot key) => Colors.GetValueOrDefault(key.Id, Rgb.Black);
 
-    /// <summary>計算某一時間點每顆鍵的實際顏色。「一觸即發」取決於按鍵，須傳入 <paramref name="presses"/>；「水魚」須傳入 <paramref name="fish"/>。</summary>
-    public Rgb ColorAt(KeySpot key, double seconds, IEnumerable<KeyPress>? presses = null, FishScene? fish = null)
+    /// <summary>計算某一時間點每顆鍵的實際顏色。「一觸即發」取決於按鍵，須傳入 <paramref name="presses"/>；「水魚」須傳入 <paramref name="fish"/>；「Explosion」須傳入 <paramref name="holds"/>。</summary>
+    public Rgb ColorAt(KeySpot key, double seconds, IEnumerable<KeyPress>? presses = null, FishScene? fish = null, IEnumerable<KeyHold>? holds = null)
     {
         var phase = seconds * (0.05 + Math.Clamp(Speed, 0, 1) * 0.75);
         var color = Effect switch
@@ -32,6 +34,7 @@ public sealed record Lighting(Effect Effect, double Brightness, double Speed, Im
             Effect.RainbowWave => Rgb.FromHue((key.X + key.Width / 2) / 22.5 - phase),
             Effect.ColorCycle => Rgb.FromHue(phase),
             Effect.Burst => Burst.ColorAt(key, seconds * 1000, presses ?? [], BurstColor),
+            Effect.Explosion => Explosion.ColorAt(key, seconds * 1000, holds ?? []),
             Effect.Fish => fish is null ? Water.ColorAt(key, seconds) : fish.ColorOf(key, BurstColor, Water.ColorAt(key, seconds)),
             _ => ColorOf(key),
         };

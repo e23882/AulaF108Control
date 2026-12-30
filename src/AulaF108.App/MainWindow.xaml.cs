@@ -22,7 +22,7 @@ public partial class MainWindow : Window
     static readonly string[] Palette = ["#FF0000", "#FF7A00", "#FFD500", "#00FF00", "#00FFD5", "#0066FF", "#8000FF", "#FF00A8", "#FFFFFF", "#000000"];
     static readonly Brush InvalidText = ToBrush(new Rgb(0xFF, 0x8A, 0x8A));
     static readonly (LightEffect Effect, string Name)[] Effects =
-        [(LightEffect.Static, "固定顏色"), (LightEffect.Breathing, "呼吸"), (LightEffect.RainbowWave, "彩虹波浪"), (LightEffect.ColorCycle, "整體變色"), (LightEffect.Burst, "一觸即發"), (LightEffect.Fish, "水魚")];
+        [(LightEffect.Static, "固定顏色"), (LightEffect.Breathing, "呼吸"), (LightEffect.RainbowWave, "彩虹波浪"), (LightEffect.ColorCycle, "整體變色"), (LightEffect.Burst, "一觸即發"), (LightEffect.Fish, "水魚"), (LightEffect.Explosion, "Explosion")];
 
     static readonly TimeSpan PreviewInterval = TimeSpan.FromMilliseconds(66), BurstPreviewInterval = TimeSpan.FromMilliseconds(16), FishPreviewInterval = TimeSpan.FromMilliseconds(33);
     const int TrayStartAttempts = 5;
@@ -39,6 +39,7 @@ public partial class MainWindow : Window
     Rgb brush = new(255, 0, 0);
     bool loading, saving, applied, startedInTray, exiting, sessionEnding;
     LightEffect? resumeEffect;
+    KeySpot? heldInPreview;
 
     /// <summary>視窗已縮到系統匣，程式繼續執行。</summary>
     public event Action? HiddenToTray;
@@ -85,9 +86,11 @@ public partial class MainWindow : Window
         foreach (var (key, cap) in caps)
         {
             cap.Cursor = Cursors.Hand;
-            cap.MouseLeftButtonDown += (_, _) => Paint(key);
-            cap.MouseEnter += (_, e) => { if (e.LeftButton == MouseButtonState.Pressed) Paint(key); };
+            cap.MouseLeftButtonDown += (_, _) => { if (lighting.Effect == LightEffect.Explosion) HoldInPreview(key); else Paint(key); };
+            cap.MouseEnter += (_, e) => { if (e.LeftButton == MouseButtonState.Pressed && lighting.Effect != LightEffect.Explosion) Paint(key); };
         }
+        PreviewMouseLeftButtonUp += (_, _) => HoldInPreview(null);
+        Board.MouseLeave += (_, _) => HoldInPreview(null);
     }
 
     void BuildSwatches()
@@ -100,6 +103,14 @@ public partial class MainWindow : Window
             button.Click += (_, _) => HexBox.Text = hex;
             Swatches.Children.Add(button);
         }
+    }
+
+    // 用滑鼠按住畫面上的按鍵，效果和按住鍵盤相同；null 表示放開
+    void HoldInPreview(KeySpot? key)
+    {
+        if (heldInPreview is { } previous) player.Log.Hold(previous, false);
+        heldInPreview = key;
+        if (key is not null) player.Log.Hold(key, true);
     }
 
     void Paint(KeySpot key)
@@ -116,15 +127,16 @@ public partial class MainWindow : Window
         if (applied && !live) Status.Text = NotApplied;
         applied = live;
         if (live) player.Update(next);
-        var burst = next.Effect == LightEffect.Burst;
-        preview.Interval = burst ? BurstPreviewInterval : next.Effect == LightEffect.Fish ? FishPreviewInterval : PreviewInterval;
-        SpeedSlider.IsEnabled = !burst; // 時間固定，沒有速度可調
-        SpeedLabel.Opacity = burst ? 0.4 : 1;
+        var fixedSpeed = next.Effect is LightEffect.Burst or LightEffect.Explosion; // 時間固定，沒有速度可調
+        preview.Interval = fixedSpeed ? BurstPreviewInterval : next.Effect == LightEffect.Fish ? FishPreviewInterval : PreviewInterval;
+        SpeedSlider.IsEnabled = !fixedSpeed;
+        SpeedLabel.Opacity = fixedSpeed ? 0.4 : 1;
         FillButton.IsEnabled = !next.Effect.IsLive();
         ColorHint.Text = next.Effect switch
         {
             LightEffect.Burst => "選擇的顏色就是發光的顏色。點按鍵可預覽。",
             LightEffect.Fish => "選擇的顏色就是魚的顏色，速度可調整游動快慢。點魚會嚇跑牠。",
+            LightEffect.Explosion => "顏色固定為紅色與橘色。按住按鍵三秒可預覽。",
             _ => "點按鍵上色，按住可連續塗。選黑色可關燈。",
         };
         ShowState();
@@ -137,18 +149,18 @@ public partial class MainWindow : Window
         EffectBox.SelectedIndex = Array.FindIndex(Effects, e => e.Effect == next.Effect);
         BrightnessSlider.Value = next.Brightness;
         SpeedSlider.Value = next.Speed;
-        if (next.Effect.IsLive()) HexBox.Text = next.BurstColor.ToHex();
+        if (next.Effect.UsesOneColor()) HexBox.Text = next.BurstColor.ToHex();
         loading = false;
         Change(next);
     }
 
     void RenderKeys()
     {
-        var (now, presses) = (player.Log.NowMs, player.Log.Recent);
+        var (now, presses, holds) = (player.Log.NowMs, player.Log.Recent, player.Log.Holds);
         var fish = lighting.Effect == LightEffect.Fish ? player.Log.Fish.SceneAt(now, lighting.Speed) : null;
         foreach (var (key, cap) in caps)
         {
-            var c = lighting.ColorAt(key, now / 1000, presses, fish);
+            var c = lighting.ColorAt(key, now / 1000, presses, fish, holds);
             if (cap.Background is SolidColorBrush shown && shown.Color == Color.FromRgb(c.R, c.G, c.B)) continue; // 沒變就不重畫
             cap.Background = ToBrush(c);
             ((TextBlock)cap.Child).Foreground = 0.299 * c.R + 0.587 * c.G + 0.114 * c.B > 140 ? Brushes.Black : Brushes.White;
@@ -172,7 +184,7 @@ public partial class MainWindow : Window
         if (!ok) return;
         brush = color;
         ShowColor();
-        if (!loading && lighting.Effect.IsLive()) Change(lighting with { BurstColor = color });
+        if (!loading && lighting.Effect.UsesOneColor()) Change(lighting with { BurstColor = color });
     }
 
     void Fill_Click(object sender, RoutedEventArgs e) => Change(lighting.Paint(KeyLayout.Keys, brush));
@@ -187,7 +199,7 @@ public partial class MainWindow : Window
         Change(lighting with
         {
             Effect = effect, Brightness = BrightnessSlider.Value, Speed = SpeedSlider.Value,
-            BurstColor = effect.IsLive() ? brush : lighting.BurstColor, // 畫面上選的顏色就是發光的顏色
+            BurstColor = effect.UsesOneColor() ? brush : lighting.BurstColor, // 畫面上選的顏色就是發光的顏色
         });
         // 等下拉選單收起後再顯示
         if (liveChosen) Dispatcher.BeginInvoke(() => ShowLiveNotice(effect), DispatcherPriority.Background);
@@ -345,9 +357,12 @@ public partial class MainWindow : Window
     /// <summary>說明由程式播放的燈效和存進鍵盤的有什麼不同。</summary>
     void ShowLiveNotice(LightEffect effect)
     {
-        var (name, usage) = effect == LightEffect.Fish
-            ? ("水魚", "按「套用」後，魚才會在鍵盤上游動；按到魚所在的鍵，魚會快速游走。")
-            : ("一觸即發", "按「套用」後，按鍵盤上的鍵才會發光。");
+        var (name, usage) = effect switch
+        {
+            LightEffect.Fish => ("水魚", "按「套用」後，魚才會在鍵盤上游動；按到魚所在的鍵，魚會快速游走。"),
+            LightEffect.Explosion => ("Explosion ", "按「套用」後，按住一顆鍵三秒，周圍會出現魔法陣，五秒後往鍵盤另一側發射爆裂魔法；提早放開就取消。\n・靠近鍵盤正中間的少數按鍵不會觸發。"),
+            _ => ("一觸即發", "按「套用」後，按鍵盤上的鍵才會發光。"),
+        };
         var closing = settings.CloseToTray
             ? "關閉視窗會縮到系統匣，繼續播放。\n・結束程式後會停止，下次開啟時自動恢復。"
             : "關閉視窗會結束程式並停止播放，下次開啟時自動恢復。\n・想繼續播放，可在「設定」改成縮到系統匣。";
@@ -355,7 +370,12 @@ public partial class MainWindow : Window
     }
 
     string PlayingMessage(LightEffect effect) =>
-        (effect == LightEffect.Fish ? "播放中，按到魚時牠會快速游走。" : "播放中，按鍵盤上的鍵就會發光。") + (settings.CloseToTray ? "由本程式播放；關閉視窗後會在系統匣繼續播放。" : "由本程式播放；關閉視窗就會停止，下次開啟時自動恢復。");
+        effect switch
+        {
+            LightEffect.Fish => "播放中，按到魚時牠會快速游走。",
+            LightEffect.Explosion => "播放中，按住一顆鍵三秒就能詠唱爆裂魔法。",
+            _ => "播放中，按鍵盤上的鍵就會發光。",
+        } + (settings.CloseToTray ? "由本程式播放；關閉視窗後會在系統匣繼續播放。" : "由本程式播放；關閉視窗就會停止，下次開啟時自動恢復。");
 
     // 內建燈效由鍵盤自己執行，細節會和畫面預覽略有不同
     static string SavedMessage(LightEffect effect) => effect switch

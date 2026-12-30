@@ -35,6 +35,7 @@ public class EngineAndWindowTests
     sealed class FakeWatch : IDisposable
     {
         public Action<KeySpot>? Press;
+        public Action<KeySpot, bool>? Change;
         public bool Disposed;
         public void Dispose() => Disposed = true;
     }
@@ -91,7 +92,7 @@ public class EngineAndWindowTests
         using var gate = new SemaphoreSlim(0);
         var presses = new PressLog();
         var (light, lightVendor, watch) = (new FakeKeyboard(), new FakeVendor(), new FakeWatch());
-        var player = new BurstPlayer(new LightEngine(() => light, lightVendor, presses), presses, press => watch = new FakeWatch { Press = press });
+        var player = new BurstPlayer(new LightEngine(() => light, lightVendor, presses), presses, change => watch = new FakeWatch { Press = key => change(key, true), Change = change });
         using var registry = new TestRegistry();
         var autoStart = new AutoStart(@"C:\x\a.exe", registry.Root);
         var settings = new AppSettings(Path.Combine(lightBackup, "settings.json"));
@@ -265,6 +266,22 @@ public class EngineAndWindowTests
                 restart = window.LoadFromKeyboardAsync();
                 PumpUntil(() => restart.IsCompleted);
                 Assert.Equal((false, 0, "已套用"), (player.Playing, ((ComboBox)window.FindName("EffectBox")).SelectedIndex, badge.Content));
+                // Explosion：由程式播放；按下亮紅光，未滿三秒放開就熄滅；選色不影響它
+                var picked = hex.Text;
+                ((ComboBox)window.FindName("EffectBox")).SelectedIndex = 6;
+                PumpUntil(() => prompts[^1].StartsWith("Explosion"));
+                Assert.False(((Slider)window.FindName("SpeedSlider")).IsEnabled);
+                apply.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                PumpUntil(() => apply.IsEnabled);
+                Assert.Equal((Effect.Explosion, "播放中"), (player.PlayingEffect!.Value, badge.Content));
+                var w = KeyLayout.Keys.Single(k => k.Label == "W");
+                light.Sent.Clear();
+                watch.Change!(w, true);
+                PumpUntil(() => light.Sent.Any(p => p[8 + w.Id * 3] == 0xFF));
+                watch.Change!(w, false);
+                light.Sent.Clear();
+                PumpUntil(() => light.Sent.Any(p => p.Skip(8).Take(Protocol.LedCount * 3).All(b => b == 0)));
+                Assert.Equal(picked, hex.Text);
                 // 設定分頁：勾選才寫入開機啟動
                 tabs.SelectedIndex = 3;
                 var box = (CheckBox)((SettingsPanel)window.FindName("SettingsTab")).FindName("AutoStartBox");

@@ -69,7 +69,7 @@ public class BurstTests
         Exception? error = null;
         var thread = new Thread(() =>
         {
-            try { for (var i = 0; i < 2; i++) new KeyWatcher(_ => { }).Dispose(); }
+            try { for (var i = 0; i < 2; i++) new KeyWatcher((_, _) => { }).Dispose(); }
             catch (Exception ex) { error = ex; }
         });
         thread.SetApartmentState(ApartmentState.STA);

@@ -6,7 +6,7 @@ using AulaF108.Core;
 namespace AulaF108.Hardware;
 
 /// <summary>
-/// 得知 AULA F108 哪顆鍵被按下，供「一觸即發」與「水魚」使用。使用 Windows 原始輸入，不是全域鍵盤 hook，不會攔截或延遲按鍵；
+/// 得知 AULA F108 哪顆鍵被按下或放開，供由程式播放的燈效使用。使用 Windows 原始輸入，不是全域鍵盤 hook，不會攔截或延遲按鍵；
 /// 只看這把鍵盤的實體按鍵，只傳出按鍵位置，不保存內容。須在 UI 執行緒建立與釋放。
 /// </summary>
 public sealed class KeyWatcher : IDisposable
@@ -16,14 +16,15 @@ public sealed class KeyWatcher : IDisposable
     static readonly int HeaderSize = 8 + nint.Size * 2;
     static readonly (ushort Page, ushort Usage)[] Sources = [(1, 6), (0x0C, 1)]; // 鍵盤、多媒體鍵
 
-    readonly Action<KeySpot> pressed;
+    readonly Action<KeySpot, bool> changed;
     readonly HwndSource source;
     readonly Dictionary<nint, bool> devices = [];
     readonly HashSet<int> held = [];
 
-    public KeyWatcher(Action<KeySpot> pressed)
+    /// <param name="changed">第二個參數為 true 表示按下，false 表示放開。</param>
+    public KeyWatcher(Action<KeySpot, bool> changed)
     {
-        this.pressed = pressed;
+        this.changed = changed;
         source = new HwndSource(new HwndSourceParameters("AulaF108.Keys") { ParentWindow = -3, WindowStyle = 0 });
         source.AddHook(OnMessage);
         if (Register(InputSink, source.Handle)) return;
@@ -57,12 +58,16 @@ public sealed class KeyWatcher : IDisposable
             int scan = BitConverter.ToUInt16(data, HeaderSize), flags = BitConverter.ToUInt16(data, HeaderSize + 2), vk = BitConverter.ToUInt16(data, HeaderSize + 6);
             if (KeyScan.Find(scan, (flags & E0) != 0, (flags & E1) != 0, vk) is not { } key) return;
             // 按住不放會一直重複，只算第一次
-            if ((flags & KeyUp) != 0) held.Remove(key.Id);
-            else if (held.Add(key.Id)) pressed(key);
+            if ((flags & KeyUp) != 0) { if (held.Remove(key.Id)) changed(key, false); }
+            else if (held.Add(key.Id)) changed(key, true);
         }
         // 多媒體鍵：[報告編號, 代碼低, 代碼高]，放開時代碼為 0
         else if (type == TypeHid && data.Length >= HeaderSize + 11
-            && KeyScan.FindMedia(BitConverter.ToUInt16(data, HeaderSize + 9)) is { } media) pressed(media);
+            && KeyScan.FindMedia(BitConverter.ToUInt16(data, HeaderSize + 9)) is { } media)
+        {
+            changed(media, true);
+            changed(media, false); // 放開時沒有說明是哪顆鍵，視為按一下
+        }
     }
 
     // 程式送出的按鍵沒有裝置代碼，會被排除

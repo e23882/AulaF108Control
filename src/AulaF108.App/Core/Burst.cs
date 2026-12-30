@@ -60,9 +60,12 @@ public sealed class PressLog
 {
     readonly Stopwatch clock = Stopwatch.StartNew();
     ImmutableList<KeyPress> recent = [];
+    ImmutableList<KeyHold> holds = [];
 
     public double NowMs => clock.Elapsed.TotalMilliseconds;
     public FishTank Fish { get; } = new();
+    /// <summary>「Explosion」進行中的按鍵。</summary>
+    public ImmutableList<KeyHold> Holds => Volatile.Read(ref holds);
     public ImmutableList<KeyPress> Recent => Volatile.Read(ref recent);
     /// <summary>有新按鍵時立刻喚醒播放執行緒。</summary>
     public AutoResetEvent Pressed { get; } = new(false);
@@ -80,5 +83,24 @@ public sealed class PressLog
         if (Fish.Startle(key, NowMs)) Pressed.Set();
     }
 
-    public void Clear() => Volatile.Write(ref recent, []);
+    /// <summary>「Explosion」播放或預覽時按下或放開按鍵。</summary>
+    public void Hold(KeySpot key, bool down)
+    {
+        if (!Explosion.CanCast(key)) return;
+        var now = NowMs;
+        ImmutableInterlocked.Update(ref holds, list =>
+        {
+            var active = list.RemoveAll(h => now >= Explosion.EndOf(h));
+            if (down) return active.Add(new KeyHold(key, now));
+            var index = active.FindLastIndex(h => h.Key.Id == key.Id && h.UpMs is null);
+            return index < 0 ? active : active.SetItem(index, active[index] with { UpMs = now });
+        });
+        Pressed.Set();
+    }
+
+    public void Clear()
+    {
+        Volatile.Write(ref recent, []);
+        Volatile.Write(ref holds, []);
+    }
 }

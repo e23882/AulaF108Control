@@ -69,25 +69,28 @@ public sealed class LightEngine(Func<IKeyboard> open, IVendorDriver vendor, Pres
             using (keyboard)
                 while (!token.IsCancellationRequested)
                 {
-                    var (lighting, presses, now) = (current, log.Recent, log.NowMs);
+                    var (lighting, presses, holds, now) = (current, log.Recent, log.Holds, log.NowMs);
                     var fish = lighting.Effect == Effect.Fish ? log.Fish.SceneAt(now, lighting.Speed) : null;
-                    keyboard.Send(Protocol.Frame(key => lighting.ColorAt(key, now / 1000, presses, fish)));
-                    WaitHandle.WaitAny([token.WaitHandle, log.Pressed], WaitTime(lighting, presses));
+                    keyboard.Send(Protocol.Frame(key => lighting.ColorAt(key, now / 1000, presses, fish, holds)));
+                    WaitHandle.WaitAny([token.WaitHandle, log.Pressed], WaitTime(lighting, presses, holds));
                 }
         }
         catch (Exception ex) { Failed?.Invoke(ex); }
         finally { TimeEndPeriod(1); }
     }
 
-    // 一觸即發只在畫面改變的時間點傳送，其他時候維持最低頻率；水魚的波浪持續流動，魚移動時再提早傳送
-    TimeSpan WaitTime(Lighting lighting, IEnumerable<KeyPress> presses) => lighting.Effect switch
+    // 一觸即發與 Explosion 只在畫面改變的時間點傳送，其他時候維持最低頻率；水魚的波浪持續流動，魚移動時再提早傳送
+    TimeSpan WaitTime(Lighting lighting, IEnumerable<KeyPress> presses, IEnumerable<KeyHold> holds) => lighting.Effect switch
     {
         Effect.Static => StaticInterval,
-        Effect.Burst when Burst.NextChangeMs(log.NowMs, presses) is { } next => TimeSpan.FromMilliseconds(Math.Clamp(Math.Ceiling(next), 1, StaticInterval.TotalMilliseconds)),
-        Effect.Burst => StaticInterval,
+        Effect.Burst => Until(Burst.NextChangeMs(log.NowMs, presses)),
+        Effect.Explosion => Until(Explosion.NextChangeMs(log.NowMs, holds)),
         Effect.Fish => TimeSpan.FromMilliseconds(Math.Clamp(Math.Ceiling(log.Fish.WaitMs(log.NowMs)), 1, AnimatedInterval.TotalMilliseconds)),
         _ => AnimatedInterval,
     };
+
+    static TimeSpan Until(double? nextMs) =>
+        nextMs is { } next ? TimeSpan.FromMilliseconds(Math.Clamp(Math.Ceiling(next), 1, StaticInterval.TotalMilliseconds)) : StaticInterval;
 
     [DllImport("winmm.dll", EntryPoint = "timeBeginPeriod")] static extern uint TimeBeginPeriod(uint ms);
     [DllImport("winmm.dll", EntryPoint = "timeEndPeriod")] static extern uint TimeEndPeriod(uint ms);

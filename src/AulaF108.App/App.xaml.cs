@@ -52,7 +52,7 @@ public partial class App : Application
         var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AulaF108Tool");
         var vendor = new VendorDriver();
         var presses = new PressLog();
-        var player = new BurstPlayer(new LightEngine(HidKeyboard.Open, vendor, presses), presses, pressed => new KeyWatcher(pressed));
+        var player = new BurstPlayer(new LightEngine(HidKeyboard.Open, vendor, presses), presses, changed => new KeyWatcher(changed));
         var autoStart = new AutoStart(Environment.ProcessPath!);
         try { autoStart.Refresh(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException) { /* 設定分頁會顯示無法存取的原因 */ }
