@@ -4,7 +4,7 @@
         xmlns:o="clr-namespace:AulaF108.Onboard"
         xmlns:s="clr-namespace:AulaF108.Settings"
         xmlns:ui="clr-namespace:AulaF108.Ui"
-        Title="AULA F108 控制工具" Width="1200" Height="760" MinWidth="960" MinHeight="600"
+        Title="AULA F108 控制工具" Icon="/AulaF108.App;component/Assets/app.ico" Width="1200" Height="760" MinWidth="960" MinHeight="600"
         WindowStartupLocation="CenterScreen" FontSize="14" UseLayoutRounding="True"
         PreviewMouseMove="Window_MouseMoved" MouseLeave="Window_MouseLeft">
   <!-- 內容延伸到標題列，視窗按鈕自行繪製 -->
@@ -18,7 +18,7 @@
       <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition/></Grid.RowDefinitions>
 
       <StackPanel Orientation="Horizontal" Margin="24,0" IsHitTestVisible="False">
-        <TextBlock Text="&#xE765;" Style="{StaticResource Icon}" FontSize="20"/>
+        <Image Source="/AulaF108.App;component/Assets/app.png" Width="24" Height="24" RenderOptions.BitmapScalingMode="HighQuality"/>
         <TextBlock Text="AULA F108 控制工具" Margin="10,0,0,0" FontWeight="SemiBold" VerticalAlignment="Center"/>
       </StackPanel>
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">

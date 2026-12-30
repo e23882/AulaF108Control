@@ -11,7 +11,7 @@
     <StackPanel Margin="20,16" TextElement.FontFamily="{StaticResource TextFont}"
                 TextElement.Foreground="{DynamicResource TextFillColorPrimaryBrush}">
       <StackPanel Orientation="Horizontal">
-        <TextBlock Text="&#xE765;" Style="{StaticResource Icon}" Foreground="{DynamicResource AccentFillColorDefaultBrush}"/>
+        <Image Source="/AulaF108.App;component/Assets/app.png" Width="22" Height="22" RenderOptions.BitmapScalingMode="HighQuality"/>
         <TextBlock Text="AULA F108 控制工具" Margin="10,0,0,0" FontWeight="SemiBold"/>
       </StackPanel>
       <TextBlock x:Name="Message" Margin="0,10,0,0" TextWrapping="Wrap" LineHeight="22" AutomationProperties.LiveSetting="Polite"/>

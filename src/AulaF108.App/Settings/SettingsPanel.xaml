@@ -10,6 +10,9 @@
       <TextBlock Style="{StaticResource Hint}" Margin="28,2,0,8" Text="「水魚」與「一觸即發」會繼續播放，巨集會停用。要結束程式，請在系統匣圖示上按右鍵。"/>
       <RadioButton x:Name="CloseToExitButton" GroupName="Close" Content="結束程式" Click="Close_Click"/>
       <TextBlock Style="{StaticResource Hint}" Margin="28,2,0,0" Text="「水魚」與「一觸即發」會停止，下次開啟程式時自動恢復。"/>
+      <TextBlock Style="{StaticResource Hint}" Margin="0,24,0,0">
+        <Run x:Name="VersionText"/><Run Text="　圖示素材："/><Hyperlink NavigateUri="https://www.vecteezy.com" RequestNavigate="Link_Click">Vecteezy.com</Hyperlink>
+      </TextBlock>
       <TextBlock x:Name="Status" Margin="0,16,0,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
     </StackPanel>
   </Border>

@@ -1,7 +1,10 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Security;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Navigation;
 
 namespace AulaF108.Settings;
 
@@ -10,7 +13,17 @@ public partial class SettingsPanel : UserControl
     AutoStart? autoStart;
     AppSettings? settings;
 
-    public SettingsPanel() => InitializeComponent();
+    public SettingsPanel()
+    {
+        InitializeComponent();
+        VersionText.Text = "版本 " + typeof(SettingsPanel).Assembly.GetName().Version?.ToString(3);
+    }
+
+    void Link_Click(object sender, RequestNavigateEventArgs e)
+    {
+        try { Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true }); }
+        catch (Win32Exception ex) { Status.Text = "無法開啟瀏覽器：" + ex.Message; }
+    }
 
     /// <summary>「關閉視窗時」的選擇改變後觸發。</summary>
     public event Action? CloseActionChanged;

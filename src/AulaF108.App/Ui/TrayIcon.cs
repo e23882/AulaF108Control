@@ -1,5 +1,5 @@
 using System.Drawing;
-using System.Drawing.Drawing2D;
+using System.Windows;
 using Forms = System.Windows.Forms;
 
 namespace AulaF108.Ui;
@@ -15,31 +15,22 @@ public sealed class TrayIcon : IDisposable
         var menu = new Forms.ContextMenuStrip();
         menu.Items.Add("開啟", null, (_, _) => open());
         menu.Items.Add("結束程式", null, (_, _) => exit());
-        icon = new Forms.NotifyIcon { Icon = Draw(), Text = Name, ContextMenuStrip = menu, Visible = true };
+        icon = new Forms.NotifyIcon { Icon = Load(), Text = Name, ContextMenuStrip = menu, Visible = true };
         icon.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) open(); };
     }
 
-    // 簡單的鍵盤圖案；只建立一次，圖示資源在程式結束時由系統回收
-    static Icon Draw()
+    // 取符合系統匣大小的那一張，避免縮放後模糊
+    static Icon Load()
     {
-        using var bitmap = new Bitmap(32, 32);
-        using (var g = Graphics.FromImage(bitmap))
-        using (var pen = new Pen(Color.FromArgb(0x4C, 0xC2, 0xFF), 3))
-        using (var keys = new SolidBrush(Color.White))
-        {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.FillRectangle(Brushes.Black, 2, 7, 28, 18);
-            g.DrawRectangle(pen, 2, 7, 28, 18);
-            for (var x = 7; x <= 22; x += 5) g.FillRectangle(keys, x, 12, 3, 3);
-            g.FillRectangle(keys, 9, 18, 14, 3);
-        }
-        return Icon.FromHandle(bitmap.GetHicon());
+        using var stream = Application.GetResourceStream(new Uri("pack://application:,,,/AulaF108.App;component/Assets/app.ico")).Stream;
+        return new Icon(stream, Forms.SystemInformation.SmallIconSize);
     }
 
     public void Dispose()
     {
         icon.Visible = false; // 不先隱藏的話，圖示會殘留在系統匣
         icon.ContextMenuStrip?.Dispose();
+        icon.Icon?.Dispose();
         icon.Dispose();
     }
 }
